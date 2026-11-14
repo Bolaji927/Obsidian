@@ -1,4 +1,105 @@
-# 🏠 Home
+```dataviewjs
+// Greeting header
+const now = window.moment();
+const hour = now.hour();
+const [hello, icon] =
+  hour < 5 ? ["Good night", "🌙"] :
+  hour < 12 ? ["Good morning", "🌅"] :
+  hour < 18 ? ["Good afternoon", "☀️"] : ["Good evening", "🌆"];
+
+const title = document.createElement("div");
+title.textContent = `${icon} ${hello}`;
+title.style.cssText = "font-size:2em;font-weight:700;line-height:1.2;color:var(--text-normal);";
+const sub = document.createElement("div");
+sub.textContent = `${now.format("dddd, D MMMM YYYY")} · Week ${now.format("W")}`;
+sub.style.cssText = "margin-top:4px;color:var(--text-muted);";
+dv.container.append(title, sub);
+```
+
+```dataviewjs
+// Quick actions
+const openRandomNote = () => {
+  const here = dv.current()?.file?.path;
+  const files = app.vault.getMarkdownFiles().filter((f) => f.path !== here);
+  if (files.length === 0) return;
+  const pick = files[Math.floor(Math.random() * files.length)];
+  app.workspace.openLinkText(pick.path, "", false);
+};
+const run = (id) => () => app.commands.executeCommandById(id);
+
+const ACTIONS = [
+  ["📝", "New note", run("file-explorer:new-file")],
+  ["📅", "Today's note", run("daily-notes")],
+  ["🔍", "Search", run("global-search:open")],
+  ["🎲", "Random note", openRandomNote],
+];
+
+const row = document.createElement("div");
+row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+for (const [icon, label, onClick] of ACTIONS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = `${icon} ${label}`;
+  btn.style.cssText =
+    "cursor:pointer;height:auto;padding:8px 14px;border-radius:999px;box-shadow:none;" +
+    "background:var(--background-secondary);color:var(--text-normal);" +
+    "border:1px solid var(--background-modifier-border);";
+  btn.addEventListener("click", onClick);
+  row.appendChild(btn);
+}
+dv.container.appendChild(row);
+```
+
+```dataviewjs
+// Stats tiles
+const pages = dv.pages().array();
+const weekStart = window.moment().startOf("week").valueOf();
+const newThisWeek = pages.filter((p) => p.file.ctime.toMillis() >= weekStart).length;
+const openTasks = pages.reduce(
+  (n, p) => n + p.file.tasks.where((t) => !t.completed && t.text.trim().length > 0).length,
+  0
+);
+
+const grid = document.createElement("div");
+grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;";
+const tile = (label, value) => {
+  const box = document.createElement("div");
+  box.style.cssText =
+    "background:var(--background-secondary);border:1px solid var(--background-modifier-border);" +
+    "border-radius:10px;padding:12px 14px;";
+  const num = document.createElement("div");
+  num.textContent = value;
+  num.style.cssText = "font-size:1.6em;font-weight:700;line-height:1.2;color:var(--text-normal);";
+  const cap = document.createElement("div");
+  cap.textContent = label;
+  cap.style.cssText = "font-size:0.8em;color:var(--text-muted);";
+  box.append(num, cap);
+  grid.appendChild(box);
+  return num;
+};
+const fmt = (n) => n.toLocaleString();
+
+tile("Notes", fmt(pages.length));
+tile("New this week", fmt(newThisWeek));
+tile("Open tasks", fmt(openTasks));
+const wordsEl = tile("Words", "…");
+dv.container.appendChild(grid);
+
+// Word counts are remembered per file, so only changed notes are read again.
+const cache = (window.__homeWordCounts ??= new Map());
+(async () => {
+  let total = 0;
+  for (const file of app.vault.getMarkdownFiles()) {
+    const hit = cache.get(file.path);
+    if (hit && hit.mtime === file.stat.mtime) { total += hit.words; continue; }
+    const text = await app.vault.cachedRead(file);
+    const words = (text.match(/\S+/g) || []).length;
+    cache.set(file.path, { mtime: file.stat.mtime, words });
+    total += words;
+  }
+  wordsEl.textContent = fmt(total);
+})();
+```
 
 ## 📂 Folders
 
@@ -219,4 +320,89 @@ function render() {
 }
 
 render();
+```
+
+## 🔥 Activity
+
+```dataviewjs
+// Notes created or last edited on each day. A note counts on its creation day
+// and its latest edit day only: Obsidian keeps no history of earlier edits.
+const WEEKS = 26;
+const m = window.moment;
+
+const counts = new Map();
+const bump = (key) => counts.set(key, (counts.get(key) || 0) + 1);
+for (const p of dv.pages().array()) {
+  const created = p.file.ctime.toFormat("yyyy-MM-dd");
+  const edited = p.file.mtime.toFormat("yyyy-MM-dd");
+  bump(created);
+  if (edited !== created) bump(edited);
+}
+
+const today = m().startOf("day");
+const start = today.clone().startOf("week").subtract(WEEKS - 1, "weeks");
+const days = [];
+for (let d = start.clone(); !d.isAfter(today, "day"); d = d.clone().add(1, "day")) days.push(d);
+const max = Math.max(1, ...days.map((d) => counts.get(d.format("YYYY-MM-DD")) || 0));
+const level = (n) => (n === 0 ? 0 : Math.min(4, Math.ceil((n / max) * 4)));
+const OPACITY = [1, 0.3, 0.55, 0.8, 1];
+const paint = (el, lvl) => {
+  el.style.background = lvl === 0 ? "var(--background-modifier-border)" : "var(--interactive-accent)";
+  el.style.opacity = String(OPACITY[lvl]);
+};
+
+const CELL = 12, GAP = 2;
+dv.container.style.cssText =
+  "background:var(--background-secondary);border:1px solid var(--background-modifier-border);" +
+  "border-radius:10px;padding:12px 16px;overflow-x:auto;";
+const wrap = document.createElement("div");
+wrap.style.cssText = "display:inline-block;";
+
+// Month labels, one column per week
+const months = document.createElement("div");
+months.style.cssText =
+  `display:grid;grid-template-columns:repeat(${WEEKS},${CELL}px);gap:${GAP}px;` +
+  "font-size:10px;color:var(--text-faint);margin-bottom:4px;height:12px;";
+for (let w = 0; w < WEEKS; w++) {
+  const weekStart = start.clone().add(w, "weeks");
+  const weekEnd = weekStart.clone().add(6, "days");
+  const label = document.createElement("div");
+  label.style.cssText = "white-space:nowrap;overflow:visible;";
+  if (w === 0 || weekEnd.date() <= 7) label.textContent = weekEnd.format("MMM");
+  months.appendChild(label);
+}
+if ([1, 2, 3].some((i) => months.children[i]?.textContent)) months.children[0].textContent = "";
+
+const grid = document.createElement("div");
+grid.style.cssText =
+  `display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,${CELL}px);` +
+  `grid-auto-columns:${CELL}px;gap:${GAP}px;`;
+for (const d of days) {
+  const n = counts.get(d.format("YYYY-MM-DD")) || 0;
+  const cell = document.createElement("div");
+  cell.style.cssText = "border-radius:3px;";
+  paint(cell, level(n));
+  cell.title = `${n} ${n === 1 ? "note" : "notes"} · ${d.format("ddd D MMM YYYY")}`;
+  if (d.isSame(today, "day")) cell.style.outline = "1px solid var(--text-muted)";
+  grid.appendChild(cell);
+}
+
+const legend = document.createElement("div");
+legend.style.cssText =
+  "display:flex;align-items:center;gap:3px;margin-top:8px;font-size:10px;color:var(--text-faint);";
+legend.append("Less");
+for (let lvl = 0; lvl <= 4; lvl++) {
+  const sw = document.createElement("span");
+  sw.style.cssText = `display:inline-block;width:${CELL}px;height:${CELL}px;border-radius:3px;`;
+  paint(sw, lvl);
+  legend.appendChild(sw);
+}
+legend.append("More");
+
+const caption = document.createElement("div");
+caption.textContent = `Notes created or last edited each day, past ${WEEKS} weeks`;
+caption.style.cssText = "margin-top:6px;font-size:0.75em;color:var(--text-faint);";
+
+wrap.append(months, grid, legend, caption);
+dv.container.appendChild(wrap);
 ```
