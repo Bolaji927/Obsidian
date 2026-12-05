@@ -760,7 +760,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -784,6 +784,7 @@ function commands() {
     { label: isDark() ? 'Light appearance' : 'Dark appearance', icon: isDark() ? 'sun' : 'moon', run: () => setSetting('appearance', isDark() ? 'light' : 'dark') },
     { label: settings.sidebarVisible ? 'Hide sidebar' : 'Show sidebar', icon: 'panel-left', sub: `${MOD}\\`, run: () => setSetting('sidebarVisible', !settings.sidebarVisible) },
     { label: 'Export everything', icon: 'download', run: () => exportData() },
+    p && { label: `Share ${p.name} (read-only link)`, icon: 'link', run: () => openShare(p) },
     p && { label: `Export ${p.name}`, icon: 'download', run: () => exportData(p) },
     { label: 'Import…', icon: 'upload', run: () => importData() },
     { label: 'Settings', icon: 'settings', sub: `${MOD},`, run: () => openOverlay('settings') },
@@ -1151,6 +1152,82 @@ const accessActions = {
   },
 };
 
+/* ---------- Read-only share links ---------- */
+
+const SHARE_FIELDS = [['ids', 'Ids, like WEB-12'], ['kind', 'Type'], ['priority', 'Priority'], ['labels', 'Labels'], ['module', 'Module'], ['due', 'Due date']];
+const SHARE_DAYS = [[0, 'Never'], [1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+const shareURL = (s) => `${location.origin}/share/${s.token}`;
+
+async function shares(op, args = {}) {
+  const response = await postJSON('/api/shares', { op, ...args }).catch(() => null);
+  const body = await response?.json().catch(() => ({})) || { error: 'The server can’t be reached.' };
+  if (!response?.ok) { toast(body.error || 'That didn’t work.', true); throw new Error(body.error); }
+  return body;
+}
+function openShare(p = project()) {
+  if (!p) return;
+  openOverlay('share', { pid: p.id, list: null, draft: { name: '', fields: [], done: true, days: 0 }, editing: null });
+  refreshShares();
+}
+async function refreshShares() {
+  const body = await shares('list', { project_id: overlay.pid }).catch(() => null);
+  if (overlay?.kind === 'share') { overlay.list = body?.shares || []; renderOverlay(); }
+}
+function shareHTML() {
+  const o = overlay, p = I.project.get(o.pid), d = o.draft;
+  const fieldBoxes = SHARE_FIELDS.map(([k, label]) => `<label class="check"><input type="checkbox" ${d.fields.includes(k) ? 'checked' : ''} data-change="share-field" data-k="${k}">${label}</label>`).join('');
+  const days = `<div class="seg">${SHARE_DAYS.map(([v, label]) => `<button class="${d.days === v ? 'on' : ''}" data-act="share-days" data-v="${v}">${label}</button>`).join('')}</div>`;
+  const describe = (s) => {
+    const shown = ['titles', 'lanes', ...SHARE_FIELDS.filter(([k]) => s.fields.includes(k)).map(([, l]) => l.split(',')[0].toLowerCase())];
+    const end = s.expires ? (s.live ? `works until ${new Date(s.expires * 1000).toLocaleDateString()}` : 'expired') : 'doesn’t expire';
+    return `${shown.join(', ')}${s.done ? '' : ', done as a count'} · ${end} · ${s.viewed ? `opened ${ago(s.viewed)}` : 'not opened yet'}`;
+  };
+  const list = o.list == null ? '<div class="formline"><span class="k hint">Loading…</span></div>'
+    : o.list.length ? o.list.map((s) => `<div class="formline"><span class="k" style="min-width:0">${ic('link', 's13')} ${esc(s.name || 'Link')}<br><span class="hint">${esc(describe(s))}</span></span>
+        ${s.live ? `<button class="btn small" data-act="share-copy" data-token="${s.token}">${ic('copy', 's13')}Copy</button><a class="btn small" href="${esc(shareURL(s))}" target="_blank" rel="noopener noreferrer">${ic('square-arrow-up-right', 's13')}Open</a>` : ''}
+        <button class="btn small danger" data-act="share-revoke" data-token="${s.token}">Turn off</button></div>`).join('')
+    : '<div class="formline"><span class="k hint">No links yet.</span></div>';
+  return `<div class="sheet" role="dialog" aria-label="Share ${esc(p?.name || '')}">
+    <div class="sheet-head">${ic('link')}<h2>Share ${esc(p?.name || '')}</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <p style="margin:0;color:var(--text-2)">Anyone with a link sees this board’s lanes and the names of its work items, and how many are done, as they change. Notes, history, archived items, and your other projects stay private. They can’t change anything.</p>
+      <div class="settings-title">Links</div>
+      <div class="settings-group">${list}</div>
+      <div class="settings-title">New link</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">For</span><input class="field" style="max-width:260px" placeholder="Who it’s for" title="Only you see this" value="${esc(d.name)}" data-input="share-name" data-keep="share-name"></div>
+        <div class="formline acc-form"><span>Also show</span><div class="checks">${fieldBoxes}</div></div>
+        <div class="formline"><span class="k">Show done items</span><input type="checkbox" class="switch" ${d.done ? 'checked' : ''} data-change="share-done"></div>
+        <div class="formline"><span class="k">Expires</span>${days}</div>
+        <div class="formline"><span class="k"></span><button class="btn primary" data-act="share-create">${ic('link', 's13')}Make link</button></div>
+      </div>
+      ${location.hostname.endsWith('.ts.net') ? '<p class="hint" style="margin:0">On a private tailnet, only people on it can open links; with public access (Funnel) on, anyone with the link can.</p>' : ''}
+    </div>
+  </div>`;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { await ask('Copy this link', { value: text, ok: 'Done' }); }
+}
+const shareActions = {
+  'share-days': (el) => { overlay.draft.days = Number(el.dataset.v); renderOverlay(); },
+  'share-create': async () => {
+    const d = overlay.draft;
+    const made = await shares('create', { project_id: overlay.pid, name: d.name, fields: d.fields, done: d.done, days: d.days || null }).catch(() => null);
+    if (!made) return;
+    overlay.draft = { name: '', fields: [], done: true, days: 0 };
+    await refreshShares();
+    copyText(shareURL(made));
+  },
+  'share-copy': (el) => copyText(`${location.origin}/share/${el.dataset.token}`),
+  'share-revoke': async (el) => {
+    const s = overlay.list.find((x) => x.token === el.dataset.token);
+    const pid = overlay.pid;
+    const ok = await ask(`Turn off ${s?.name || 'this link'}?`, { text: 'It stops working at once, for everyone who has it.', ok: 'Turn off', danger: true, input: false });
+    if (ok) await shares('revoke', { token: el.dataset.token }).catch(() => {});
+    openShare(I.project.get(pid));
+  },
+};
+
 /* ---------- Ask (a small form) ---------- */
 
 function ask(title, { value = '', placeholder = '', ok = 'Save', text = '', danger = false, input = true, multiline = false, optional = false } = {}) {
@@ -1338,6 +1415,7 @@ function projectMenu(anchor, p = project()) {
     { label: 'Name, key, and icon…', icon: 'pencil', act: () => openProjectSheet(p) },
     { label: 'New lane…', icon: 'columns-3', act: () => newLane(p) },
     '-',
+    { label: 'Share read-only link…', icon: 'link', act: () => openShare(p) },
     { label: 'Export project', icon: 'download', act: () => exportData(p) },
     { label: 'Archive project', icon: 'archive', act: () => archiveProject(p) },
     { label: 'Delete project…', icon: 'trash-2', danger: true, act: () => deleteProject(p) },
@@ -1603,6 +1681,7 @@ const A = {
   import: () => importData(),
   logout: async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); },
   ...accessActions,
+  ...shareActions,
   'ask-ok': () => askOK(),
   'unarchive-project': async (el) => { await api('set_project_archived', { id: el.dataset.id, archived: false }).catch(() => null); load(); },
   'manage-menu': (el) => {
@@ -1646,6 +1725,7 @@ document.addEventListener('input', (e) => {
     case 'draft-notes': overlay.draft.notes = v; break;
     case 'ask': overlay.value = v; break;
     case 'acc': overlay.f[el.dataset.k] = v; break;
+    case 'share-name': overlay.draft.name = v; break;
     case 'proj-name': overlay.draft.name = v; break;
     case 'proj-key': overlay.draft.key = v.toUpperCase(); break;
     case 'proj-emoji': if (v.trim()) { overlay.draft.icon = [...v.trim()].slice(0, 2).join(''); const g = $('#overlay .sheet-head .glyph'); if (g) g.outerHTML = glyph(overlay.draft, true); } break;
@@ -1660,6 +1740,8 @@ document.addEventListener('change', (e) => {
     case 'due': updateTask(view.task, { due_date: el.value || null }); break;
     case 'draft-due': overlay.draft.due_date = el.value; break;
     case 'toggle': setSetting(el.dataset.k, el.checked); break;
+    case 'share-done': overlay.draft.done = el.checked; break;
+    case 'share-field': { const f = overlay.draft.fields; const i = f.indexOf(el.dataset.k); if (el.checked && i < 0) f.push(el.dataset.k); if (!el.checked && i >= 0) f.splice(i, 1); break; }
   }
 });
 document.addEventListener('focusout', (e) => {

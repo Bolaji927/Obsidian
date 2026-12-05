@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 mod backup;
 mod mcp;
+mod shares;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -36,6 +37,8 @@ pub struct Shared {
     pub token: Option<String>,
     /// The login, browser sessions and app tokens (auth.json next to the data file).
     pub accounts: accounts::Accounts,
+    /// Read-only links to boards (shares.json next to the data file).
+    pub shares: shares::Shares,
     /// Goes up by one for every change, ours or another program's. Pages reload when it moves.
     pub revision: AtomicI64,
     pub changes: watch::Sender<i64>,
@@ -95,6 +98,7 @@ fn main() {
 
     let accounts_path = std::path::Path::new(&store_path).with_file_name("auth.json");
     let accounts = accounts::Accounts::open(accounts_path);
+    let shares = shares::Shares::open(std::path::Path::new(&store_path).with_file_name("shares.json"));
     let public = std::env::var("OPENBOARD_PUBLIC").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     if public && token.is_none() && !accounts.has_user() {
         eprintln!(
@@ -105,7 +109,7 @@ fn main() {
     }
 
     let (changes, _) = watch::channel(0);
-    let shared = Arc::new(Shared { store, store_path, token, accounts, revision: AtomicI64::new(0), changes });
+    let shared = Arc::new(Shared { store, store_path, token, accounts, shares, revision: AtomicI64::new(0), changes });
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     runtime.block_on(serve(shared, listen, backups));
@@ -152,11 +156,15 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
         .route("/logout", post(auth::logout))
         .route("/setup", post(auth::setup))
         .route("/account", post(auth::account))
+        .route("/shares", post(shares::manage))
+        .route("/share/{token}", get(shares::data))
+        .route("/share/{token}/events", get(shares::events))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), auth::require));
 
     let app = Router::new()
         .nest("/api", api)
         .route("/healthz", get(|| async { "ok" }))
+        .route("/share/{token}", get(shares::page))
         .fallback(get(assets::serve))
         .with_state(shared.clone());
 

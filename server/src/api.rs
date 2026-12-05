@@ -5,6 +5,8 @@
 //! GET  /api/events        server-sent events: `revision` whenever anything changed
 //! GET  /api/export        the JSON export file (?project=<id> for one project)
 //! POST /api/mcp           MCP for Claude and other agents (see mcp.rs)
+//! POST /api/account       the login, two-step sign-in, sessions, app tokens (see auth.rs)
+//! POST /api/shares        read-only links to one board (see shares.rs)
 //!
 //! Actions use the core's ids (UUIDs) and its rules, so the web app and the desktop app can't
 //! disagree about what a change means.

@@ -132,6 +132,16 @@ tokens can use your work items but can't change the login. Five wrong tries from
 out for 15 minutes. Forgot the password? **Forgot your password?** on the sign-in page sets a new one
 with the access token, and signs out every browser.
 
+### Read-only share links
+
+**Share read-only link…** in a project's menu (or ⌘K) makes a link to that one board for someone
+without a login. It shows the lanes, the names of the work items, and how many are done, and updates
+live as you work. Tick what else it may show (ids, type, priority, labels, module, due date); notes,
+history, archived items and your other projects never leave the server, which trims the board before
+sending it. A link can expire after a day, a week, 30 or 90 days, and **Turn off** stops it at once.
+Links are kept in `shares.json` next to the data file, not in exports. On a private tailnet only people
+on it can open them; with public access (Funnel), anyone with the link can.
+
 ### Syncing the desktop app
 
 In **Settings › Sync**, enter the server's address (`https://openboard.<tailnet>.ts.net`, or

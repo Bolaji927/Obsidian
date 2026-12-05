@@ -471,3 +471,9 @@ button.tile:hover { border-color: color-mix(in srgb, var(--card-border) 40%, var
 .qr svg { width: 100%; height: 100%; display: block; }
 .hint { color: var(--text-3); font-size: 11.5px; font-weight: 400; }
 .settings-group .formline .k .ic { vertical-align: -2px; }
+
+/* Share links */
+.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.check input { accent-color: var(--accent); margin: 0; }
+a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; }

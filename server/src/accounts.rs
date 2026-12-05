@@ -69,6 +69,21 @@ pub struct Accounts {
     pub limiter: Limiter,
 }
 
+/// Writes a file only you can read, all at once (a crash leaves the old one).
+pub fn write_private(path: &std::path::Path, text: &str) {
+    let temporary = path.with_extension("json.tmp");
+    if std::fs::write(&temporary, text).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            eprintln!("openboard-server: can't save {}: {error}", path.display());
+        }
+    }
+}
+
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -119,17 +134,8 @@ impl Accounts {
     }
 
     pub fn save(&self, data: &Data) {
-        let Ok(text) = serde_json::to_string_pretty(data) else { return };
-        let temporary = self.path.with_extension("json.tmp");
-        if std::fs::write(&temporary, text).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
-            }
-            if let Err(error) = std::fs::rename(&temporary, &self.path) {
-                eprintln!("openboard-server: can't save {}: {error}", self.path.display());
-            }
+        if let Ok(text) = serde_json::to_string_pretty(data) {
+            write_private(&self.path, &text);
         }
     }
 
