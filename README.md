@@ -76,6 +76,13 @@ The app keeps everything (data file, settings, backups, the offline copy of a se
 works as on Linux (Settings › Sync), provided the computer can reach the server: for a server on your
 tailnet, that means Tailscale running on it.
 
+Behind a company proxy, the app uses Windows' own proxy settings, as a browser does: a manual proxy and
+its bypass list, a setup script (PAC), or automatic detection (WPAD). Tailnet and home-network
+addresses are tried directly first, everything else through the proxy first, and the app keeps
+whichever reaches the server, switching again when the network changes. `HTTPS_PROXY` and `NO_PROXY`
+override this on any system. Proxies that sign in with your Windows account (NTLM or Kerberos) aren't
+supported; one that takes a user name and password works as `HTTPS_PROXY=http://user:password@proxy:8080`.
+
 To build it yourself on Windows: `cargo build --release -p openboard` (Rust with the MSVC toolchain).
 The window app is `target\release\openboard-app.exe`; create an `OpenBoard Data` folder next to it to
 make it portable.

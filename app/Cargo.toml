@@ -19,6 +19,10 @@ serde_json = "1"
 rfd = "0.18"
 ureq = { version = "3", features = ["json"] }
 
+# The system's proxy settings (WinHTTP), for reaching a sync server from a company network.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }
+
 [build-dependencies]
 slint-build = "1.19"
 # The Windows .exe's icon and version details; does nothing for other targets.

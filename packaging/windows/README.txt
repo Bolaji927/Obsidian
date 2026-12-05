@@ -15,7 +15,8 @@ your IT department.
 
 Sync with your OpenBoard server: Settings (Ctrl+,) > Sync. Enter the server's address and access
 token, then Connect. The computer must be able to reach the server; for a server on your tailnet
-that means Tailscale running on this computer.
+that means Tailscale running on this computer. Behind a company proxy, the app uses Windows' proxy
+settings (Settings > Network & internet > Proxy, including setup scripts), like a browser.
 
 Data from the Linux or Mac app: export it there as JSON, then here use Settings > Data > Import.
 

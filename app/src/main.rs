@@ -9,6 +9,7 @@ mod backup;
 mod dates;
 mod icons;
 mod paths;
+mod proxy;
 mod settings;
 mod state;
 

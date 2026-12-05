@@ -286,7 +286,11 @@ struct Snapshot {
 pub struct Remote {
     pub url: String,
     token: String,
-    agent: ureq::Agent,
+    /// For requests, through the proxy that reaches the server or directly (see `proxy.rs`). The
+    /// event stream swaps it when the way to the server changes, say from the office to home.
+    agent: Arc<Mutex<ureq::Agent>>,
+    /// That route: a proxy, or `None` for a direct connection.
+    route: Option<ureq::Proxy>,
     copy: Mutex<Option<Snapshot>>,
     /// Our copy is older than the server's data (we just changed something).
     stale: Arc<AtomicBool>,
@@ -294,6 +298,29 @@ pub struct Remote {
     live: Arc<AtomicI64>,
     online: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+}
+
+/// The agent for requests: a 15 s limit for each.
+fn request_agent(route: Option<ureq::Proxy>) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .http_status_as_error(false)
+        .proxy(route)
+        .build()
+        .into()
+}
+
+/// The agent for the event stream, which stays open: no overall limit, but the server sends a
+/// keep-alive every 20 s, so silence for longer means the link is gone.
+fn events_agent(route: Option<ureq::Proxy>) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_recv_body(Some(Duration::from_secs(45)))
+        .http_status_as_error(false)
+        .proxy(route)
+        .build()
+        .into()
 }
 
 fn failure(message: impl Into<String>) -> CoreError {
@@ -343,23 +370,36 @@ impl Remote {
 
     /// Connects to exactly this address. The error says whether the server couldn't be reached at all.
     fn open(url: String, token: &str, allow_offline: bool) -> Result<Remote, (String, bool)> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let remote = Remote {
-            url: url.clone(),
-            token: token.trim().to_string(),
-            agent,
-            copy: Mutex::new(None),
-            stale: Arc::new(AtomicBool::new(true)),
-            live: Arc::new(AtomicI64::new(-1)),
-            online: Arc::new(AtomicBool::new(false)),
-            stop: Arc::new(AtomicBool::new(false)),
-        };
-        match remote.fetch() {
+        // Through the proxy or directly, in the order `proxy::routes` gives; the first that reaches
+        // the server is kept. An answer from the server (a wrong token, say) ends the search.
+        let routes = crate::proxy::routes(&url);
+        let last = routes.len() - 1;
+        for (index, route) in routes.into_iter().enumerate() {
+            let remote = Remote {
+                url: url.clone(),
+                token: token.trim().to_string(),
+                agent: Arc::new(Mutex::new(request_agent(route.clone()))),
+                route,
+                copy: Mutex::new(None),
+                stale: Arc::new(AtomicBool::new(true)),
+                live: Arc::new(AtomicI64::new(-1)),
+                online: Arc::new(AtomicBool::new(false)),
+                stop: Arc::new(AtomicBool::new(false)),
+            };
+            match remote.fetch() {
+                Err(_) if index < last && !remote.online.load(Ordering::Relaxed) => continue,
+                result => return remote.finish(result, allow_offline),
+            }
+        }
+        unreachable!("there is always at least one route")
+    }
+
+    /// Takes the first fetch's result: the server's data, or the copy saved last time when the
+    /// server can't be reached and that is allowed.
+    fn finish(self, result: Result<Snapshot, CoreError>, allow_offline: bool) -> Result<Remote, (String, bool)> {
+        let remote = self;
+        let url = remote.url.clone();
+        match result {
             Ok(snapshot) => {
                 remote.live.store(snapshot.revision, Ordering::SeqCst);
                 *remote.copy.lock().unwrap() = Some(snapshot);
@@ -394,10 +434,11 @@ impl Remote {
         }
         let address = format!("{}{}", self.url, path);
         let auth = format!("Bearer {}", self.token);
+        let agent = self.agent.lock().unwrap().clone();
         let result = match body {
-            Some(body) => self.agent.post(&address).header("Authorization", &auth).send_json(body),
-            None if method == "GET" => self.agent.get(&address).header("Authorization", &auth).call(),
-            None => self.agent.post(&address).header("Authorization", &auth).send_empty(),
+            Some(body) => agent.post(&address).header("Authorization", &auth).send_json(body),
+            None if method == "GET" => agent.get(&address).header("Authorization", &auth).call(),
+            None => agent.post(&address).header("Authorization", &auth).send_empty(),
         };
         let mut response = match result {
             Ok(response) => response,
@@ -501,27 +542,32 @@ impl Remote {
     /// Follows the server's event stream on its own thread and records each new revision; the app's
     /// once-a-second check then reloads. Reconnects after a few seconds when the stream drops.
     fn listen(&self) {
-        let (url, token) = (self.url.clone(), self.token.clone());
-        let (live, online, stop, stale) =
-            (self.live.clone(), self.online.clone(), self.stop.clone(), self.stale.clone());
+        let (url, token, route) = (self.url.clone(), self.token.clone(), self.route.clone());
+        let (live, online, stop, stale, shared) =
+            (self.live.clone(), self.online.clone(), self.stop.clone(), self.stale.clone(), self.agent.clone());
         std::thread::Builder::new()
             .name("openboard-events".into())
             .spawn(move || {
-                let agent: ureq::Agent = ureq::Agent::config_builder()
-                    .timeout_connect(Some(Duration::from_secs(5)))
-                    // The server sends a keep-alive every 20 s; silence for longer means the link is gone.
-                    .timeout_recv_body(Some(Duration::from_secs(45)))
-                    .http_status_as_error(false)
-                    .build()
-                    .into();
+                // Start on the route that worked; when the server can't be reached that way, go
+                // through the others (worked out afresh each round, as the network may have changed).
+                let mut routes = vec![route];
+                let mut index = 0;
+                let mut moved = false;
                 while !stop.load(Ordering::Relaxed) {
+                    let agent = events_agent(routes[index].clone());
                     let response = agent
                         .get(format!("{url}/api/events"))
                         .header("Authorization", format!("Bearer {token}"))
                         .call();
+                    let unreachable = response.is_err();
                     if let Ok(response) = response
                         && response.status().is_success()
                     {
+                        if moved {
+                            // Requests take the new way too.
+                            *shared.lock().unwrap() = request_agent(routes[index].clone());
+                            moved = false;
+                        }
                         online.store(true, Ordering::Relaxed);
                         // We may have missed changes while away: fetch afresh on the next read.
                         stale.store(true, Ordering::SeqCst);
@@ -540,6 +586,14 @@ impl Remote {
                         }
                     }
                     online.store(false, Ordering::Relaxed);
+                    if unreachable {
+                        index += 1;
+                        if index >= routes.len() {
+                            routes = crate::proxy::routes(&url);
+                            index = 0;
+                        }
+                        moved = true;
+                    }
                     for _ in 0..30 {
                         if stop.load(Ordering::Relaxed) {
                             return;
