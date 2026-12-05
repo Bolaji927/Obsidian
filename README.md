@@ -104,7 +104,8 @@ docker run -p 7420:7420 -v openboard-data:/data -e OPENBOARD_TOKEN=some-long-pas
 ```
 
 [packaging/truenas](packaging/truenas/README.md) has a ready-made TrueNAS app with a Tailscale sidecar,
-so the server is reachable only on your tailnet, at `https://openboard.<tailnet>.ts.net`.
+so the server is reachable only on your tailnet, at `https://openboard.<tailnet>.ts.net`, or, with
+`install.sh --public` (Tailscale Funnel), from any browser, behind your login.
 
 | Setting | Default | |
 | --- | --- | --- |

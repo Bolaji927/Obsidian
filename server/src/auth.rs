@@ -76,16 +76,26 @@ pub fn who(state: &AppState, headers: &HeaderMap) -> Option<Who> {
     (state.token.is_none() && !has_user).then_some(Who::Open)
 }
 
-/// The caller's address, for locking out guessing: the first X-Forwarded-For entry (set by Tailscale
-/// Serve and other proxies), else the connection's, unless that is this machine (a proxy we can't
-/// see past), when it's unknown.
+/// The caller's address, for locking out guessing. Behind a proxy on this machine or the local
+/// network (Tailscale Serve and Funnel, a reverse proxy) it's the last X-Forwarded-For entry, the one
+/// that proxy added: earlier entries come from the client and could be anything. A connection from
+/// the internet is its own address, whatever it claims. None when it can't be told.
 fn address(headers: &HeaderMap, peer: SocketAddr) -> Option<String> {
-    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        && let Some(first) = forwarded.split(',').next().map(str::trim).filter(|s| !s.is_empty())
-    {
-        return Some(first.to_string());
+    let ip = peer.ip();
+    let nearby = ip.is_loopback()
+        || match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+        };
+    if !nearby {
+        return Some(ip.to_string());
     }
-    (!peer.ip().is_loopback()).then(|| peer.ip().to_string())
+    let forwarded =
+        headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join(",");
+    if let Some(last) = forwarded.rsplit(',').map(str::trim).find(|s| !s.is_empty()) {
+        return Some(last.to_string());
+    }
+    (!ip.is_loopback()).then(|| ip.to_string())
 }
 
 pub async fn require(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
@@ -411,5 +421,31 @@ pub async fn account(
             Json(json!({ "ok": true })).into_response()
         }
         other => refuse(StatusCode::BAD_REQUEST, &format!("Unknown action '{other}'.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(forwarded: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if !forwarded.is_empty() {
+            headers.insert("x-forwarded-for", HeaderValue::from_str(forwarded).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn the_address_is_the_one_the_nearest_proxy_saw() {
+        let local: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let lan: SocketAddr = "192.168.1.5:5000".parse().unwrap();
+        let internet: SocketAddr = "203.0.113.7:5000".parse().unwrap();
+        // A client can't pick its address by sending its own header in front of the proxy's.
+        assert_eq!(address(&headers("1.2.3.4, 198.51.100.9"), local).as_deref(), Some("198.51.100.9"));
+        assert_eq!(address(&headers("198.51.100.9"), lan).as_deref(), Some("198.51.100.9"));
+        assert_eq!(address(&headers("1.2.3.4"), internet).as_deref(), Some("203.0.113.7"));
+        assert_eq!(address(&headers(""), lan).as_deref(), Some("192.168.1.5"));
+        assert_eq!(address(&headers(""), local), None);
     }
 }

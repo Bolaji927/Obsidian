@@ -98,7 +98,49 @@ Check it with `claude mcp list` (it shows "Connected"), then ask in plain words,
 called Kitchen in HOME and add tasks for the tiles, the sink and the lights". Changes show in the web
 app and the desktop apps within a second. Make the app token in the web app's **Settings › Security… › New token**, and revoke it there. Claude on
 claude.ai and the phone apps can't reach a private tailnet, so this is for Claude Code and other MCP
-clients on your own computers.
+clients on your own computers (or anywhere, with public access below).
+
+## Public access (Tailscale Funnel)
+
+To open OpenBoard from any browser, without Tailscale on that device (a work computer, a borrowed
+phone), turn on Tailscale Funnel. It's free and needs no domain, router port, or certificate of your
+own: Tailscale's servers pass `https://openboard.<your-tailnet>.ts.net` through to the box, encrypted
+end to end, and your home address stays hidden.
+
+1. **Create your login first.** Open the address on your tailnet and sign in once with the access token
+   to choose a user name and password. Then in **Settings › Security…** turn on two-step sign-in.
+2. **Allow Funnel in your tailnet.** In the Tailscale admin console, **Access controls**, the policy
+   needs a `funnel` node attribute for the machine. Tailnets made since late 2023 have it for every
+   member; otherwise add:
+
+   ```json
+   "nodeAttrs": [{ "target": ["autogroup:member"], "attr": ["funnel"] }]
+   ```
+
+3. **Turn it on for OpenBoard.** Run the installer again with `--public`:
+
+   ```bash
+   bash install.sh --public
+   ```
+
+   Or by hand, under **Apps › openboard › Edit**: set `OPENBOARD_PUBLIC` to `"1"`, and in the serve
+   config add this line after the `"TCP"` line:
+
+   ```json
+   "AllowFunnel": { "${TS_CERT_DOMAIN}:443": true },
+   ```
+
+   (In the YAML the `$` is written twice, as on the line below it.)
+
+With `OPENBOARD_PUBLIC` on, the server refuses to start without an access token or login. Once your login
+exists, the server always wants your password: five wrong tries from one address lock that address out
+for 15 minutes, and two-step sign-in means a stolen password alone isn't enough. Your tailnet devices
+keep using the same address. To go private again, set `OPENBOARD_PUBLIC` back to `"0"`, remove the
+`AllowFunnel` line, and update. To check it from outside, try the address on a phone with Wi-Fi and
+Tailscale off.
+
+Funnel is for browsers and the desktop app. Claude on claude.ai and the Claude phone apps connect to MCP
+servers with OAuth sign-in, which OpenBoard doesn't offer yet, so use Claude Code with an app token.
 
 ## Agents and the command line
 

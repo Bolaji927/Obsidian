@@ -7,6 +7,8 @@
 #     bash install.sh mypool          # or name it
 #   from a Mac or Linux computer that can reach the box:
 #     bash install.sh truenas_admin@192.168.1.20 [mypool]
+#   add --public to also put it on the internet with Tailscale Funnel (sign-in required):
+#     bash install.sh --public [mypool]
 #
 # What it does on the TrueNAS box:
 #   1. creates the datasets <pool>/apps/openboard/data (owned by apps, 568) and .../tailscale
@@ -19,6 +21,14 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 compose_url="https://raw.githubusercontent.com/Bolaji927/Obsidian/claude/openboard-linux/packaging/truenas/docker-compose.yml"
+
+# --public anywhere turns on Tailscale Funnel.
+public=0
+args=()
+for arg in "$@"; do
+  if [[ "$arg" == "--public" ]]; then public=1; else args+=("$arg"); fi
+done
+set -- "${args[@]+"${args[@]}"}"
 
 # The first argument is a host when it has an @ in it; otherwise everything happens right here.
 host=""
@@ -43,6 +53,15 @@ fi
 token="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d " \n")"
 compose="${compose//tskey-auth-REPLACE-ME/\"\"}"
 compose="${compose//REPLACE-WITH-A-LONG-RANDOM-PASSWORD/$token}"
+if [[ "$public" == 1 ]]; then
+  # Funnel: Tailscale's servers forward https://openboard.<tailnet>.ts.net from the internet too.
+  off='OPENBOARD_PUBLIC: "0"'
+  on='OPENBOARD_PUBLIC: "1"'
+  tcp='"TCP": { "443": { "HTTPS": true } },'
+  funnel='"AllowFunnel": { "$${TS_CERT_DOMAIN}:443": true },'
+  compose="${compose/"$off"/"$on"}"
+  compose="${compose/"$tcp"/"$tcp $funnel"}"
+fi
 compose_b64="$(printf '%s' "$compose" | base64 | tr -d '\n')"
 
 work="$(mktemp -d)"
@@ -120,5 +139,15 @@ Done. Next:
 
        $token
 
-     To change it later: Apps › openboard › Edit, OPENBOARD_TOKEN.
+     The first visit asks for it once, to create your user name and password. Keep it: it also resets
+     a forgotten password. To change it later: Apps › openboard › Edit, OPENBOARD_TOKEN.
 DONE
+if [[ "$public" == 1 ]]; then
+  cat <<PUBLIC
+
+Public access (Tailscale Funnel) is on. For it to work, your tailnet's access controls must allow
+Funnel for this machine (Tailscale admin console › Access controls: the "funnel" node attribute, which
+new tailnets give all members). Then https://openboard.<your-tailnet>.ts.net opens from any browser.
+Create your login before you share the address, and turn on two-step sign-in in Settings › Security….
+PUBLIC
+fi

@@ -8,7 +8,11 @@
 # Change before installing:
 #   - the two host paths under /mnt/tank/apps/openboard to datasets on your pool
 #   - TS_AUTHKEY: an auth key from https://login.tailscale.com/admin/settings/keys
-#   - OPENBOARD_TOKEN: optional, a long random password for the web app (or delete the line)
+#   - OPENBOARD_TOKEN: a long random password; the first visit asks for it to create your login
+#
+# To reach it from the public internet too (Tailscale Funnel), set OPENBOARD_PUBLIC to "1" and add
+#   "AllowFunnel": { "$${TS_CERT_DOMAIN}:443": true },
+# after the "TCP" line in the serve config at the bottom. See "Public access" in the README.
 
 services:
   tailscale:
@@ -39,6 +43,8 @@ services:
     user: "568:568"
     environment:
       OPENBOARD_TOKEN: REPLACE-WITH-A-LONG-RANDOM-PASSWORD
+      # "1" when Funnel puts it on the internet: then it won't start without a token or login.
+      OPENBOARD_PUBLIC: "0"
       TZ: America/New_York
     volumes:
       - /mnt/tank/apps/openboard/data:/data
@@ -46,7 +52,7 @@ services:
 configs:
   serve:
     # Tailscale Serve: HTTPS on 443 with a real certificate for openboard.<tailnet>.ts.net,
-    # forwarded to OpenBoard. Only devices on your tailnet can reach it.
+    # forwarded to OpenBoard. Only devices on your tailnet can reach it, unless AllowFunnel is added.
     content: |
       {
         "TCP": { "443": { "HTTPS": true } },
