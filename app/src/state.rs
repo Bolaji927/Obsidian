@@ -13,11 +13,11 @@ use openboard_core::{
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::settings::{ACCENTS, Settings};
-use crate::{dates, icons};
 use crate::{
     App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, ModuleItem, PinItem,
     ProjectItem, SearchHit, TaskDetail, Theme,
 };
+use crate::{dates, icons};
 
 /// What a search result does when picked.
 #[derive(Clone)]
@@ -341,7 +341,16 @@ impl State {
         let all_tasks: Vec<(Project, Vec<TaskItem>)> = self
             .projects
             .iter()
-            .map(|p| (p.clone(), if Some(&p.id) == self.destination.as_ref() { self.tasks.clone() } else { self.store.tasks(p.id.clone()).unwrap_or_default() }))
+            .map(|p| {
+                (
+                    p.clone(),
+                    if Some(&p.id) == self.destination.as_ref() {
+                        self.tasks.clone()
+                    } else {
+                        self.store.tasks(p.id.clone()).unwrap_or_default()
+                    },
+                )
+            })
             .collect();
         let items: Vec<ProjectItem> = all_tasks.iter().map(|(p, tasks)| self.project_item(p, tasks)).collect();
         app.set_projects(model(items.clone()));
@@ -394,7 +403,8 @@ impl State {
             return;
         };
         let is_open = self.destination.as_ref() == Some(&space);
-        let modules = if is_open { self.modules.clone() } else { self.store.modules(space.clone()).unwrap_or_default() };
+        let modules =
+            if is_open { self.modules.clone() } else { self.store.modules(space.clone()).unwrap_or_default() };
         let labels = if is_open { self.labels.clone() } else { self.store.labels(space.clone()).unwrap_or_default() };
         let key = self.project(&space).map(|p| p.key.clone()).unwrap_or_default();
         let tasks = if is_open { self.tasks.clone() } else { self.store.tasks(space.clone()).unwrap_or_default() };
@@ -489,7 +499,11 @@ impl State {
         app.set_lane_choices(model(
             self.lanes
                 .iter()
-                .map(|l| LaneChoice { id: l.id.as_str().into(), name: l.name.as_str().into(), status: status_index(l.status) })
+                .map(|l| LaneChoice {
+                    id: l.id.as_str().into(),
+                    name: l.name.as_str().into(),
+                    status: status_index(l.status),
+                })
                 .collect(),
         ));
         app.set_task_count(if self.filter_module.is_some() || self.filter_label.is_some() || self.filtering() {
@@ -542,8 +556,10 @@ impl State {
         let mut open: Vec<(&Project, &TaskItem)> = Vec::new();
         let mut labels: HashMap<&str, &TaskLabel> = HashMap::new();
         let mut modules: HashMap<&str, &Module> = HashMap::new();
-        let project_labels: Vec<Vec<TaskLabel>> = all.iter().map(|(p, _)| self.store.labels(p.id.clone()).unwrap_or_default()).collect();
-        let project_modules: Vec<Vec<Module>> = all.iter().map(|(p, _)| self.store.modules(p.id.clone()).unwrap_or_default()).collect();
+        let project_labels: Vec<Vec<TaskLabel>> =
+            all.iter().map(|(p, _)| self.store.labels(p.id.clone()).unwrap_or_default()).collect();
+        let project_modules: Vec<Vec<Module>> =
+            all.iter().map(|(p, _)| self.store.modules(p.id.clone()).unwrap_or_default()).collect();
         for list in &project_labels {
             labels.extend(list.iter().map(|l| (l.id.as_str(), l)));
         }
@@ -554,7 +570,8 @@ impl State {
             open.extend(tasks.iter().filter(|t| t.status != TaskStatus::Done).map(|t| (project, t)));
         }
         let horizon = dates::days_from_today(7);
-        let mut overdue: Vec<_> = open.iter().filter(|(_, t)| t.due_date.as_deref().is_some_and(dates::is_overdue)).collect();
+        let mut overdue: Vec<_> =
+            open.iter().filter(|(_, t)| t.due_date.as_deref().is_some_and(dates::is_overdue)).collect();
         overdue.sort_by(|a, b| a.1.due_date.cmp(&b.1.due_date));
         let mut week: Vec<_> = open
             .iter()
@@ -754,7 +771,9 @@ impl State {
     }
 
     pub fn go_project(&mut self, index: i32) {
-        let Some(id) = self.projects.get(index.max(0) as usize).filter(|_| index >= 0).map(|p| p.id.clone()) else { return };
+        let Some(id) = self.projects.get(index.max(0) as usize).filter(|_| index >= 0).map(|p| p.id.clone()) else {
+            return;
+        };
         if self.destination.as_ref() != Some(&id) {
             self.destination = Some(id.clone());
             self.space = Some(id.clone());
@@ -812,7 +831,8 @@ impl State {
         // Slots count the dragged card's own place; the store counts without it.
         let mut index = slot as u32;
         if task.lane_id == lane_id {
-            let visible: Vec<&TaskItem> = self.tasks.iter().filter(|t| t.lane_id == lane_id && self.passes(t)).collect();
+            let visible: Vec<&TaskItem> =
+                self.tasks.iter().filter(|t| t.lane_id == lane_id && self.passes(t)).collect();
             let from = visible.iter().position(|t| t.id == id).unwrap_or(0) as u32;
             if index == from || index == from + 1 {
                 return;
@@ -836,15 +856,12 @@ impl State {
     pub fn create_task(&mut self, ui: &MainWindow, lane: &str, title: &str) -> Option<TaskItem> {
         let lane = if lane.is_empty() {
             // New work items land in the first lane that isn't the backlog, as on the Mac.
-            self.lanes
-                .iter()
-                .find(|l| l.status == TaskStatus::Todo)
-                .or(self.lanes.first())
-                .map(|l| l.id.clone())?
+            self.lanes.iter().find(|l| l.status == TaskStatus::Todo).or(self.lanes.first()).map(|l| l.id.clone())?
         } else {
             lane.to_string()
         };
-        let mut task = Self::attempt(ui, self.store.create_task(lane, title.into(), self.settings.new_task_position == "top"))?;
+        let mut task =
+            Self::attempt(ui, self.store.create_task(lane, title.into(), self.settings.new_task_position == "top"))?;
         // A filtered board would hide the new card: give it the filter's module and label.
         if let Some(module) = &self.filter_module {
             task.module_id = Some(module.clone());
@@ -920,7 +937,9 @@ impl State {
         let Some(pending) = self.pending.take() else { return };
         match pending {
             Pending::Task(id) => {
-                if Self::attempt(ui, self.store.delete_task(id.clone())).is_some() && self.selected_task.as_ref() == Some(&id) {
+                if Self::attempt(ui, self.store.delete_task(id.clone())).is_some()
+                    && self.selected_task.as_ref() == Some(&id)
+                {
                     self.selected_task = None;
                 }
             }
@@ -1183,7 +1202,9 @@ fn grain_image() -> Image {
 
 /// Import or replace from a JSON file the user picks. Replace backs up first.
 pub fn import_file(state: &mut State, ui: &MainWindow, replace: bool) {
-    let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).set_title("Import OpenBoard data").pick_file() else {
+    let Some(path) =
+        rfd::FileDialog::new().add_filter("JSON", &["json"]).set_title("Import OpenBoard data").pick_file()
+    else {
         return;
     };
     let Some(json) = State::attempt(ui, std::fs::read_to_string(&path)) else { return };
@@ -1206,7 +1227,12 @@ pub fn export_file(state: &State, ui: &MainWindow, project_only: bool) {
         (state.store.export_json(), format!("OpenBoard {}.json", dates::backup_stamp()))
     };
     let Some(json) = State::attempt(ui, json) else { return };
-    let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).set_file_name(&name).set_title("Export OpenBoard data").save_file() else {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("JSON", &["json"])
+        .set_file_name(&name)
+        .set_title("Export OpenBoard data")
+        .save_file()
+    else {
         return;
     };
     if State::attempt(ui, std::fs::write(&path, json)).is_some() {

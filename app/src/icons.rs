@@ -28,11 +28,7 @@ fn entry(name: &str) -> &'static (&'static str, &'static str, &'static [u8]) {
 pub fn image(name: &str) -> Image {
     let (sf, _, svg) = entry(name);
     CACHE.with(|cache| {
-        cache
-            .borrow_mut()
-            .entry(sf)
-            .or_insert_with(|| Image::load_from_svg_data(svg).unwrap_or_default())
-            .clone()
+        cache.borrow_mut().entry(sf).or_insert_with(|| Image::load_from_svg_data(svg).unwrap_or_default()).clone()
     })
 }
 

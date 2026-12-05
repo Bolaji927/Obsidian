@@ -10,7 +10,8 @@ fn main() {
     // Project icons: the Mac app stores SF Symbol names, so data moves between the two apps as it is.
     // Each name maps to a Lucide icon, embedded in the binary.
     let map = std::fs::read_to_string("icons/project-map.txt").unwrap();
-    let mut code = String::from("/// (SF Symbol name, Lucide name, SVG)\npub static PROJECT_ICONS: &[(&str, &str, &[u8])] = &[\n");
+    let mut code =
+        String::from("/// (SF Symbol name, Lucide name, SVG)\npub static PROJECT_ICONS: &[(&str, &str, &[u8])] = &[\n");
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     for line in map.lines().filter(|line| !line.trim().is_empty()) {
         let (sf, lucide) = line.split_once(' ').unwrap();

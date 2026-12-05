@@ -83,7 +83,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: openboard-app [--import FILE.json]\n\nData: {path}\nSet OPENBOARD_STORE to use another data file.");
+        println!(
+            "Usage: openboard-app [--import FILE.json]\n\nData: {path}\nSet OPENBOARD_STORE to use another data file."
+        );
         return Ok(());
     }
     // Slint's software renderer redraws only what changed. For a board app it uses far less memory than
@@ -144,15 +146,21 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     }
 
     // Navigation
-    on!(on_go_home, |s, ui| { s.go_home(); });
-    on!(on_go_project, |s, ui, index: i32| { s.go_project(index); });
+    on!(on_go_home, |s, ui| {
+        s.go_home();
+    });
+    on!(on_go_project, |s, ui, index: i32| {
+        s.go_project(index);
+    });
     on!(on_go_page, |s, ui, page: i32| {
         s.page = page;
         if page != 1 {
             s.clear_filters();
         }
     });
-    on!(on_next_project, |s, ui, step: i32| { s.next_project(step); });
+    on!(on_next_project, |s, ui, step: i32| {
+        s.next_project(step);
+    });
     on!(on_set_layout, |s, ui, layout: i32| {
         s.settings.work_layout = if layout == 1 { "list" } else { "kanban" }.into();
         s.settings.save();
@@ -183,19 +191,35 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             *on = !*on;
         }
     });
-    on!(on_clear_filters, |s, ui| { s.clear_filters(); });
+    on!(on_clear_filters, |s, ui| {
+        s.clear_filters();
+    });
 
     // Tasks
     on!(on_select_task, |s, ui, id: SharedString| {
         s.selected_task = if s.selected_task.as_deref() == Some(id.as_str()) { None } else { Some(id.to_string()) };
     });
-    on!(on_open_task, |s, ui, _project: SharedString, id: SharedString| { s.open_task(&id); });
-    on!(on_close_panel, |s, ui| { s.selected_task = None; });
-    on!(on_create_task, |s, ui, lane: SharedString, title: SharedString| { s.create_task(&ui, &lane, &title); });
-    on!(on_create_task_full, |s, ui, lane: SharedString, title: SharedString, notes: SharedString, kind: i32, priority: i32| {
+    on!(on_open_task, |s, ui, _project: SharedString, id: SharedString| {
+        s.open_task(&id);
+    });
+    on!(on_close_panel, |s, ui| {
+        s.selected_task = None;
+    });
+    on!(on_create_task, |s, ui, lane: SharedString, title: SharedString| {
+        s.create_task(&ui, &lane, &title);
+    });
+    on!(on_create_task_full, |s,
+                              ui,
+                              lane: SharedString,
+                              title: SharedString,
+                              notes: SharedString,
+                              kind: i32,
+                              priority: i32| {
         s.create_full(&ui, &lane, &title, &notes, kind, priority);
     });
-    on!(on_drop_task, |s, ui, id: SharedString, lane: SharedString, slot: i32| { s.drop_task(&ui, &id, &lane, slot); });
+    on!(on_drop_task, |s, ui, id: SharedString, lane: SharedString, slot: i32| {
+        s.drop_task(&ui, &id, &lane, slot);
+    });
     on!(on_rename_task, |s, ui, id: SharedString, title: SharedString| {
         let title = title.trim().to_string();
         if !title.is_empty() {
@@ -208,21 +232,33 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             s.edit_task(&ui, &id, |t| t.notes = notes);
         }
     });
-    on!(on_set_kind, |s, ui, id: SharedString, kind: i32| { s.set_kind(&ui, &id, kind); });
-    on!(on_set_priority, |s, ui, id: SharedString, priority: i32| { s.set_priority(&ui, &id, priority); });
+    on!(on_set_kind, |s, ui, id: SharedString, kind: i32| {
+        s.set_kind(&ui, &id, kind);
+    });
+    on!(on_set_priority, |s, ui, id: SharedString, priority: i32| {
+        s.set_priority(&ui, &id, priority);
+    });
     on!(on_set_lane, |s, ui, id: SharedString, lane: SharedString| {
         State::attempt(&ui, s.store.move_task(id.to_string(), lane.to_string(), 0));
     });
-    on!(on_move_lane_step, |s, ui, id: SharedString, step: i32| { s.lane_step(&ui, &id, step); });
-    on!(on_mark_done, |s, ui, id: SharedString| { s.mark_done(&ui, &id); });
-    on!(on_toggle_label, |s, ui, id: SharedString, label: SharedString| { s.toggle_label(&ui, &id, &label); });
+    on!(on_move_lane_step, |s, ui, id: SharedString, step: i32| {
+        s.lane_step(&ui, &id, step);
+    });
+    on!(on_mark_done, |s, ui, id: SharedString| {
+        s.mark_done(&ui, &id);
+    });
+    on!(on_toggle_label, |s, ui, id: SharedString, label: SharedString| {
+        s.toggle_label(&ui, &id, &label);
+    });
     on!(on_set_due, |s, ui, id: SharedString, year: i32, month: i32, day: i32| {
         if let Some(date) = chrono::NaiveDate::from_ymd_opt(year, month as u32, day as u32) {
             let day = dates::string(date);
             s.edit_task(&ui, &id, |t| t.due_date = Some(day));
         }
     });
-    on!(on_clear_due, |s, ui, id: SharedString| { s.edit_task(&ui, &id, |t| t.due_date = None); });
+    on!(on_clear_due, |s, ui, id: SharedString| {
+        s.edit_task(&ui, &id, |t| t.due_date = None);
+    });
     on!(on_set_module, |s, ui, id: SharedString, module: SharedString| {
         let module = (!module.is_empty()).then(|| module.to_string());
         s.edit_task(&ui, &id, |t| t.module_id = module);
@@ -240,10 +276,18 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_delete_task, |s, ui, id: SharedString| {
         let title = s.find_task(&id).map(|t| t.title).unwrap_or_default();
-        s.ask(&ui, Pending::Task(id.to_string()), format!("“{title}” and its history will be deleted. Archive keeps it instead."));
+        s.ask(
+            &ui,
+            Pending::Task(id.to_string()),
+            format!("“{title}” and its history will be deleted. Archive keeps it instead."),
+        );
     });
-    on!(on_toggle_pin, |s, ui, kind: i32, id: SharedString| { s.toggle_pin(&ui, kind, &id); });
-    on!(on_copy_text, |s, ui, _text: SharedString| { let _ = &s; });
+    on!(on_toggle_pin, |s, ui, kind: i32, id: SharedString| {
+        s.toggle_pin(&ui, kind, &id);
+    });
+    on!(on_copy_text, |s, ui, _text: SharedString| {
+        let _ = &s;
+    });
 
     // Lanes
     on!(on_add_lane, |s, ui, name: SharedString| {
@@ -257,7 +301,11 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         }
     });
     on!(on_delete_lane, |s, ui, id: SharedString| {
-        s.ask(&ui, Pending::Lane(id.to_string()), "The lane will be deleted. Its work items move to the backlog.".into());
+        s.ask(
+            &ui,
+            Pending::Lane(id.to_string()),
+            "The lane will be deleted. Its work items move to the backlog.".into(),
+        );
     });
 
     // Labels and modules
@@ -273,13 +321,23 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         }
     });
     on!(on_rename_label, |s, ui, id: SharedString, name: SharedString| {
-        if let Some(mut label) = s.destination.clone().and_then(|p| s.store.labels(p).ok()).and_then(|l| l.into_iter().find(|l| l.id == id.as_str())) {
+        if let Some(mut label) = s
+            .destination
+            .clone()
+            .and_then(|p| s.store.labels(p).ok())
+            .and_then(|l| l.into_iter().find(|l| l.id == id.as_str()))
+        {
             label.name = name.to_string();
             State::attempt(&ui, s.store.update_label(label));
         }
     });
     on!(on_recolor_label, |s, ui, id: SharedString, color: SharedString| {
-        if let Some(mut label) = s.destination.clone().and_then(|p| s.store.labels(p).ok()).and_then(|l| l.into_iter().find(|l| l.id == id.as_str())) {
+        if let Some(mut label) = s
+            .destination
+            .clone()
+            .and_then(|p| s.store.labels(p).ok())
+            .and_then(|l| l.into_iter().find(|l| l.id == id.as_str()))
+        {
             label.color = color.to_string();
             State::attempt(&ui, s.store.update_label(label));
         }
@@ -293,14 +351,23 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         }
     });
     on!(on_rename_module, |s, ui, id: SharedString, name: SharedString, description: SharedString| {
-        if let Some(mut module) = s.destination.clone().and_then(|p| s.store.modules(p).ok()).and_then(|m| m.into_iter().find(|m| m.id == id.as_str())) {
+        if let Some(mut module) = s
+            .destination
+            .clone()
+            .and_then(|p| s.store.modules(p).ok())
+            .and_then(|m| m.into_iter().find(|m| m.id == id.as_str()))
+        {
             module.name = name.to_string();
             module.description = description.to_string();
             State::attempt(&ui, s.store.update_module(module));
         }
     });
     on!(on_delete_module, |s, ui, id: SharedString| {
-        s.ask(&ui, Pending::Module(id.to_string()), "The module will be deleted. Its work items stay, without a module.".into());
+        s.ask(
+            &ui,
+            Pending::Module(id.to_string()),
+            "The module will be deleted. Its work items stay, without a module.".into(),
+        );
     });
 
     // Projects
@@ -319,16 +386,26 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             State::attempt(&ui, s.store.rename_project(id, name.to_string()));
         }
     });
-    on!(on_set_project_notes, |s, ui, notes: SharedString| { s.edit_project(&ui, |p| p.notes = notes.to_string()); });
-    on!(on_set_project_icon, |s, ui, icon: SharedString| { s.edit_project(&ui, |p| p.icon = icon.to_string()); });
+    on!(on_set_project_notes, |s, ui, notes: SharedString| {
+        s.edit_project(&ui, |p| p.notes = notes.to_string());
+    });
+    on!(on_set_project_icon, |s, ui, icon: SharedString| {
+        s.edit_project(&ui, |p| p.icon = icon.to_string());
+    });
     on!(on_set_project_emoji, |s, ui, emoji: SharedString| {
         // One emoji; an empty field goes back to a symbol.
         let emoji: String = emoji.trim().to_string();
         s.edit_project(&ui, |p| p.icon = if emoji.is_empty() { icons::DEFAULT_ICON.into() } else { emoji });
     });
-    on!(on_set_project_color, |s, ui, token: SharedString| { s.edit_project(&ui, |p| p.color = token.to_string()); });
-    on!(on_set_theme_color, |s, ui, index: i32, color: slint::Color| { s.set_theme_color(&ui, index, color); });
-    on!(on_set_theme_color_count, |s, ui, count: i32| { s.set_theme_color_count(&ui, count); });
+    on!(on_set_project_color, |s, ui, token: SharedString| {
+        s.edit_project(&ui, |p| p.color = token.to_string());
+    });
+    on!(on_set_theme_color, |s, ui, index: i32, color: slint::Color| {
+        s.set_theme_color(&ui, index, color);
+    });
+    on!(on_set_theme_color_count, |s, ui, count: i32| {
+        s.set_theme_color_count(&ui, count);
+    });
     on!(on_set_theme_mode, |s, ui, mode: i32| {
         s.edit_project(&ui, |p| {
             p.theme_mode = match mode {
@@ -338,8 +415,12 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             }
         });
     });
-    on!(on_set_theme_intensity, |s, ui, value: f32| { s.edit_project(&ui, |p| p.theme_intensity = (value * 100.0).round() as i64); });
-    on!(on_set_theme_grain, |s, ui, value: f32| { s.edit_project(&ui, |p| p.theme_grain = (value * 100.0).round() as i64); });
+    on!(on_set_theme_intensity, |s, ui, value: f32| {
+        s.edit_project(&ui, |p| p.theme_intensity = (value * 100.0).round() as i64);
+    });
+    on!(on_set_theme_grain, |s, ui, value: f32| {
+        s.edit_project(&ui, |p| p.theme_grain = (value * 100.0).round() as i64);
+    });
     on!(on_archive_project, |s, ui| {
         if let Some(id) = s.destination.clone()
             && State::attempt(&ui, s.store.set_project_archived(id, true)).is_some()
@@ -355,7 +436,9 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             s.ask(&ui, Pending::Project(id), format!("“{name}” and all of its work items will be deleted for good. Export it first if you might want it back."));
         }
     });
-    on!(on_move_project, |s, ui, step: i32| { s.move_project(&ui, step); });
+    on!(on_move_project, |s, ui, step: i32| {
+        s.move_project(&ui, step);
+    });
 
     // Search
     {
@@ -411,7 +494,8 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
                     "new-project" => app.set_new_project_open(true),
                     "home" => s.go_home(),
                     "layout" => {
-                        s.settings.work_layout = if s.settings.work_layout == "list" { "kanban" } else { "list" }.into();
+                        s.settings.work_layout =
+                            if s.settings.work_layout == "list" { "kanban" } else { "list" }.into();
                         s.settings.save();
                     }
                     "theme" => {
@@ -434,9 +518,15 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
 
     // Data and settings
-    on!(on_export_all, |s, ui| { state::export_file(s, &ui, false); });
-    on!(on_export_project, |s, ui| { state::export_file(s, &ui, true); });
-    on!(on_import_data, |s, ui, replace: bool| { state::import_file(s, &ui, replace); });
+    on!(on_export_all, |s, ui| {
+        state::export_file(s, &ui, false);
+    });
+    on!(on_export_project, |s, ui| {
+        state::export_file(s, &ui, true);
+    });
+    on!(on_import_data, |s, ui, replace: bool| {
+        state::import_file(s, &ui, replace);
+    });
     on!(on_back_up_now, |s, ui| {
         if backup::back_up(s) {
             State::toast(&ui, format!("Backed up to {}", backup::folder(&s.store_path).display()));
@@ -457,7 +547,9 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             s.settings.save();
         }
     });
-    on!(on_confirm, |s, ui| { s.confirm(&ui); });
+    on!(on_confirm, |s, ui| {
+        s.confirm(&ui);
+    });
     on!(on_dismiss_toast, |s, ui| {
         let _ = &s;
         ui.global::<App>().set_toast("".into());
