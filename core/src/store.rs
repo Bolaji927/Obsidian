@@ -1021,6 +1021,7 @@ mod tests {
         let reopened = ProjectStore::open(path).unwrap();
         let project = reopened.projects(false).unwrap().remove(0);
         assert_eq!(reopened.tasks(project.id).unwrap(), vec![task]);
+        drop(reopened); // Windows can't delete a file that's open
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1057,6 +1058,7 @@ mod tests {
         assert_eq!(by_id("t2").priority, Priority::High);
         let next = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Next".into(), true).unwrap();
         assert_eq!(next.number, 4);
+        drop(store); // Windows can't delete a file that's open
         std::fs::remove_dir_all(dir).unwrap();
     }
 
