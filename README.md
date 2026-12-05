@@ -167,8 +167,24 @@ Moving from the Mac? Export from the Mac app (File › Export), then
 ```bash
 openboard help                                  # the guide, for people and agents
 openboard add WEB "Fix the footer links" --label Bug
+openboard add-module WEB "Launch"
 claude mcp add openboard -- openboard mcp       # or any MCP client
 ```
+
+Agents list, add, edit, move and archive work items and create modules, by the names you see
+(`WEB-12`, "In Progress", "Launch"). Labels stay yours to make.
+
+With a server, connect Claude to it instead, so its changes land on the data your phone and other
+computers share, from any computer on your tailnet:
+
+```bash
+claude mcp add --transport http openboard https://openboard.<tailnet>.ts.net/api/mcp \
+    --header "Authorization: Bearer <your access token>"
+```
+
+Then ask, for example, "add a Holiday sale module to WEB with three tasks for the banner, the email
+and the landing page". Claude on claude.ai and the phone apps connect to MCP servers from Anthropic's
+cloud, which can't reach a private tailnet; Claude Code and other MCP clients on your own computers can.
 
 ## How it's built
 

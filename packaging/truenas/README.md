@@ -83,6 +83,21 @@ From the Linux desktop app: connect it (above) and click **Copy** in Settings �
 File › Export, then in the web app open **Settings › Data › Import** and pick **Merge**. Or copy an existing `OpenBoard.sqlite` into
 the `data` dataset while the app is stopped.
 
+## Claude and other agents
+
+The server has an MCP endpoint at `/api/mcp`, so you can ask Claude to add work items and modules to the
+same data. On a computer on your tailnet, with Claude Code:
+
+```bash
+claude mcp add --transport http openboard https://openboard.<your-tailnet>.ts.net/api/mcp --header "Authorization: Bearer <your access token>"
+```
+
+Check it with `claude mcp list` (it shows "Connected"), then ask in plain words, such as "make a module
+called Kitchen in HOME and add tasks for the tiles, the sink and the lights". Changes show in the web
+app and the desktop apps within a second. It uses the same access token as the web app. Claude on
+claude.ai and the phone apps can't reach a private tailnet, so this is for Claude Code and other MCP
+clients on your own computers.
+
 ## Agents and the command line
 
 The `openboard` command is inside the container and works on the same data:

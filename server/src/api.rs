@@ -4,6 +4,7 @@
 //! POST /api/call          one action, as {"op": "...", ...arguments}; answers with its result
 //! GET  /api/events        server-sent events: `revision` whenever anything changed
 //! GET  /api/export        the JSON export file (?project=<id> for one project)
+//! POST /api/mcp           MCP for Claude and other agents (see mcp.rs)
 //!
 //! Actions use the core's ids (UUIDs) and its rules, so the web app and the desktop app can't
 //! disagree about what a change means.

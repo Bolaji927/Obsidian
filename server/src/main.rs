@@ -14,6 +14,7 @@ mod api;
 mod assets;
 mod auth;
 mod backup;
+mod mcp;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -128,6 +129,7 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
         .route("/call", post(api::call))
         .route("/events", get(api::events))
         .route("/export", get(api::export))
+        .route("/mcp", post(mcp::post).get(mcp::get))
         .route("/session", get(auth::session))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))

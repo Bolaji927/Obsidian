@@ -119,6 +119,21 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "create_module",
+        description: "Create a module in a project: a group of work items, such as a feature or a release. Work items join it with create_task or update_task (module). Names are unique per project; labels can't be created by agents.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" }
+                },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -140,6 +155,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "search_tasks" => search_tasks(store, &args),
         "create_task" => create_task(store, &args),
         "update_task" => update_task(store, &args),
+        "create_module" => create_module(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -502,6 +518,20 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(context.task_json(&task, true))
 }
 
+fn create_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = args.required("name")?.trim().to_string();
+    let modules = store.modules(project.id.clone())?;
+    if let Some(existing) = modules.iter().find(|module| module.name.eq_ignore_ascii_case(&name)) {
+        return Err(CoreError::invalid(format!(
+            "{} already has a module '{}'. Use it as it is: module \"{}\" on create_task or update_task.",
+            project.key, existing.name, existing.name
+        )));
+    }
+    let module = store.create_module(project.id.clone(), name, args.text("description").unwrap_or_default())?;
+    Ok(json!({ "project": project.key, "name": module.name, "description": module.description }))
+}
+
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.archive_task(task.id)?, true))
@@ -678,6 +708,12 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("id".into(), json!(positional[0]));
             options.insert("status".into(), json!("done"));
             "update_task"
+        }
+        "add-module" => {
+            need(2, "add-module <PROJECT> <NAME> [--description …]")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_module"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -867,6 +903,25 @@ mod tests {
     }
 
     #[test]
+    fn agents_create_modules_and_put_work_items_in_them() {
+        let store = store();
+        let made = run(&store, "create_module", json!({ "project": "WEB", "name": "Release 2", "description": "v2" }))
+            .unwrap();
+        assert_eq!((made["project"].as_str(), made["name"].as_str()), (Some("WEB"), Some("Release 2")));
+        let again = run(&store, "create_module", json!({ "project": "web", "name": "launch" })).unwrap_err();
+        assert!(again.to_string().contains("already has a module 'Launch'"), "{again}");
+        assert!(run(&store, "create_module", json!({ "project": "WEB", "name": "  " })).is_err());
+        assert!(run(&store, "create_module", json!({ "project": "NOPE", "name": "X" })).is_err());
+        let task =
+            run(&store, "create_task", json!({ "project": "WEB", "title": "Ship it", "module": "release 2" })).unwrap();
+        assert_eq!(task["module"], "Release 2");
+        assert_eq!(
+            parse_command(&argv("add-module|WEB|Big|Launch|--description|Soon")).unwrap(),
+            Command::Tool("create_module", json!({ "project": "WEB", "name": "Big Launch", "description": "Soon" }))
+        );
+    }
+
+    #[test]
     fn command_lines_become_tool_calls() {
         assert_eq!(parse_command(&[]).unwrap(), Command::Help);
         assert_eq!(
@@ -935,6 +990,7 @@ mod tests {
                 "search_tasks",
                 "create_task",
                 "update_task",
+                "create_module",
                 "archive_task",
                 "restore_task"
             ]

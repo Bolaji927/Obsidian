@@ -5,7 +5,7 @@ name: Server image
 on:
   push:
     branches: [claude/openboard-linux]
-    paths: [core/**, server/**, app/fonts/**, app/icons/**, packaging/*.svg, Cargo.toml, Cargo.lock, Dockerfile, .github/workflows/server-image.yml]
+    paths: [core/**, server/**, AGENTS.md, app/fonts/**, app/icons/**, packaging/*.svg, Cargo.toml, Cargo.lock, Dockerfile, .github/workflows/server-image.yml]
   pull_request:
     paths: [core/**, server/**, Dockerfile]
   workflow_dispatch:
