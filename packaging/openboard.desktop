@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenBoard
+GenericName=Project Manager
+Comment=Plan, organize, and execute: a small project manager for one person
+Exec=openboard-app
+Icon=openboard
+Terminal=false
+Categories=Office;ProjectManagement;
+Keywords=kanban;tasks;todo;board;project;
+StartupWMClass=openboard-app

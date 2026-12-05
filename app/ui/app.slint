@@ -47,7 +47,7 @@ component ThemeBackground inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: App.project-index >= 0 ? App.project.name + " — OpenBoard" : "OpenBoard";
-    icon: @image-url("../icons/ui/columns-3.svg");
+    icon: @image-url("../../packaging/openboard.svg");
     min-width: 760px;
     min-height: 480px;
     preferred-width: 1320px;
@@ -69,6 +69,25 @@ export component MainWindow inherits Window {
     property <length> frame: Theme.page-frame ? 10px : 0;
 
     forward-focus: keys;
+    // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
+    // focus comes back here so shortcuts keep working.
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.confirm-text != "";
+    changed overlay => {
+        if !overlay {
+            keys.focus();
+        }
+    }
+    property <string> renaming: App.renaming-task;
+    changed renaming => {
+        if renaming == "" {
+            keys.focus();
+        }
+    }
+    changed panel-open => {
+        if !panel-open {
+            keys.focus();
+        }
+    }
 
     ThemeBackground { }
 

@@ -16,6 +16,8 @@ component Scrim inherits Rectangle {
 component Sheet inherits Rectangle {
     in property <string> title;
     callback close();
+    // As tall as its content unless a sheet sets a height.
+    height: self.preferred-height;
     border-radius: 14px;
     background: Theme.popup;
     border-width: 1px;
@@ -273,7 +275,8 @@ export component NewTaskSheet inherits Rectangle {
             alignment: start;
             for choice in App.lane-choices: Button {
                 text: choice.name;
-                active: choice.id == root.lane;
+                // With no lane chosen, new work items go to To Do.
+                active: choice.id == root.lane || (root.lane == "" && choice.status == 1);
                 clicked => { root.lane = choice.id; }
             }
         }

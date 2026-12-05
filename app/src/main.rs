@@ -79,6 +79,11 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("Usage: openboard-app [--import FILE.json]\n\nData: {path}\nSet OPENBOARD_STORE to use another data file.");
         return Ok(());
     }
+    // Slint's software renderer redraws only what changed. For a board app it uses far less memory than
+    // OpenGL (about 30 MB in all) and next to no CPU when idle. SLINT_BACKEND=winit-femtovg picks the GPU.
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select();
+    }
     let ui = MainWindow::new()?;
     let mut initial = State::new(store, path, Settings::load());
     // Open where the last session left off.

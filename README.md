@@ -1,0 +1,128 @@
+# OpenBoard for Linux
+
+**Plan. Organize. Execute.** A small, native project manager for one person, now on Linux, with room
+for your AI agents.
+
+This is a Linux port of [OpenBoard](https://github.com/igorsyrbu/openboard) by igorsyrbu (MIT). The Mac
+app is a SwiftUI interface over a Rust core. This port keeps that Rust core as it is and replaces the
+interface with a native Rust one built with [Slint](https://slint.dev). No web views, no Electron.
+
+No accounts, no cloud. Your data stays in one SQLite file. You can export it as JSON at any time, and it
+opens in the Mac app too.
+
+| | Linux (this port) | Mac app |
+| --- | --- | --- |
+| CPU when idle | ~0.03% | 0.03% |
+| Memory when idle | ~30 MB | 45 MB |
+
+Measured with sample data (5 projects, 56 work items), a minute after launch with the window open.
+
+## Install
+
+Requirements: Rust (`rustup default stable`) and the usual X11/Wayland libraries (`libxkbcommon`,
+`libfontconfig`). On Debian or Ubuntu:
+
+```bash
+sudo apt install build-essential libfontconfig1-dev libxkbcommon-x11-0
+```
+
+```bash
+./install.sh
+```
+
+This builds the app and installs `openboard-app` and the `openboard` agent command to
+`~/.local/bin`, plus a launcher entry. `./install.sh --uninstall` removes them; your data stays.
+
+To run without installing: `cargo run --release -p openboard`.
+
+Moving from the Mac? Export from the Mac app (File › Export), then
+`openboard-app --import OpenBoard.json`, or use Import in Settings › Data.
+
+## Features
+
+- **Kanban or List.** Backlog as the first column, your own lanes after it. Drag a card and the lane
+  makes room. Ctrl ] and Ctrl [ move the selected card a lane; Ctrl Enter marks it done.
+- **Work items** with ids like `WEB-12`, four types, five priorities, colored labels, due dates,
+  modules, and notes. Double-click a title to rename it in place (Ctrl Shift R).
+- **Task panel** beside the board, with Details and **History**: every change to a work item, what it
+  was and what it became, with the time.
+- **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
+  Labels, Archive, then pins and folding sections. Ctrl 1–9 or Ctrl Alt ←/→ switch projects, and the
+  window takes the new project's colors.
+- **A theme per project**: up to three colors, a light, dark or system sidebar, intensity, and grain,
+  with an icon or any emoji (Ctrl Shift T).
+- **Home** (Ctrl 0): what's overdue, due this week, and in progress across every project.
+- **Ctrl K** searches every project (titles, ids, notes, labels, modules) and runs commands.
+- **Archive** work items: off the board and out of search, history kept, back in a click.
+- **Your data**: export everything (Ctrl Shift E) or one project (Ctrl Alt E) as JSON, import merged
+  or replacing (Ctrl Shift I), and a daily JSON backup (the last 14 are kept).
+- **Settings** (Ctrl ,): light, dark, or system; accent color; card density and what cards show;
+  page frame; glass or solid cards.
+- **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list, add,
+  edit, move, and archive work items. The app shows each change within a second. See
+  [AGENTS.md](AGENTS.md).
+
+## Agents
+
+```bash
+openboard help                                  # the guide, for people and agents
+openboard add WEB "Fix the footer links" --label Bug
+claude mcp add openboard -- openboard mcp       # or any MCP client
+```
+
+## How it's built
+
+```text
+Slint UI (app/ui/*.slint)        what you see: theme, sidebar, board, panel, sheets
+   |  app/src: state.rs turns store data into UI models and runs every action
+Rust core (core/)                models, rules, SQLite, search, export/import, the agent command
+```
+
+- **`core/`** is the OpenBoard core from the Mac app, unchanged except for `cli::default_store_path`,
+  which picks the data folder per platform.
+- **`app/ui/theme.slint`** holds every color, size and font, so restyling the app means editing that
+  file. Widgets such as text fields and switches use Slint's Cupertino (macOS-style) look.
+- **Rendering** uses Slint's software renderer by default: it redraws only what changed and needs no
+  GPU driver, which keeps memory low. To render on the GPU with OpenGL, run with
+  `SLINT_BACKEND=winit-femtovg`.
+- **Font**: JetBrains Mono (SIL Open Font License, `app/fonts/OFL.txt`), embedded in the binary.
+- **Icons**: [Lucide](https://lucide.dev) (ISC, `app/icons/LICENSE-lucide.txt`). Projects store the Mac
+  app's SF Symbol names, so icons carry over between the two apps. `app/icons/project-map.txt`
+  maps each one to a Lucide icon.
+
+Data lives in `$XDG_DATA_HOME/OpenBoard/OpenBoard.sqlite` (usually
+`~/.local/share/OpenBoard/OpenBoard.sqlite`); settings in `~/.config/OpenBoard/settings.json`.
+Set `OPENBOARD_STORE` to use another data file.
+
+## Shortcuts
+
+The Mac app's ⌘ shortcuts use Ctrl here.
+
+| Action | Keys |
+| --- | --- |
+| Search and commands | Ctrl K |
+| New work item | Ctrl N |
+| Home | Ctrl 0 |
+| Project 1–9 | Ctrl 1–9 |
+| Next / previous project | Ctrl Alt → / ← |
+| Move card a lane right / left | Ctrl ] / Ctrl [ |
+| Mark done | Ctrl Enter |
+| Rename selected work item | Ctrl Shift R |
+| Edit project theme | Ctrl Shift T |
+| Hide or show the sidebar | Ctrl S or Ctrl \ |
+| Page frame on or off | Ctrl Alt F |
+| Export all / project | Ctrl Shift E / Ctrl Alt E |
+| Import | Ctrl Shift I |
+| Settings | Ctrl , |
+| Close panel, cancel | Esc |
+
+## Not ported (yet)
+
+- The two-finger swipe between projects (keyboard shortcuts do the same).
+- Changing the app icon from Settings: Linux launchers read the icon from the installed desktop entry.
+- Liquid Glass: cards and sheets are drawn translucent by the app itself instead.
+
+## License
+
+[MIT](LICENSE), as the original. JetBrains Mono is under the SIL Open Font License 1.1; Lucide icons
+under the ISC License.

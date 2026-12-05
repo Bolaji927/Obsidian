@@ -337,8 +337,8 @@ component Lane inherits Rectangle {
         // Scrolls with the wheel or touchpad, with no scroll bar over the cards.
         lane-scroll := Flickable {
             vertical-stretch: 1;
-            viewport-width: self.width;
-            viewport-height: max(self.height, cards.preferred-height);
+            content-width: self.width;
+            content-height: max(self.height, cards.preferred-height);
             cards := VerticalLayout {
                 width: lane-scroll.width;
                 alignment: start;

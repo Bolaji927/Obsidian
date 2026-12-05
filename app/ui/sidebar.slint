@@ -177,8 +177,8 @@ export component Sidebar inherits Rectangle {
 
         side-scroll := Flickable {
             vertical-stretch: 1;
-            viewport-width: self.width;
-            viewport-height: max(self.height, side-content.preferred-height);
+            content-width: self.width;
+            content-height: max(self.height, side-content.preferred-height);
             side-content := VerticalLayout {
                 width: side-scroll.width;
                 spacing: 2px;
@@ -336,10 +336,15 @@ export component Sidebar inherits Rectangle {
                         clicked => { Api.go-project(index); }
                     }
 
+                    states [
+                        current when index == App.space-index: {
+                            background: project.color;
+                        }
+                    ]
                     ProjectGlyph {
                         icon: project.icon;
                         emoji: project.emoji;
-                        tint: index == App.space-index ? project.color : Theme.side-text-2;
+                        tint: index == App.space-index ? white : Theme.side-text-2;
                         size: 16px;
                     }
                 }
