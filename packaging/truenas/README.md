@@ -156,8 +156,16 @@ Changes it makes appear in every open page within a second.
 
 - A JSON export is written to `data/Backups` once a day; the last 14 are kept. Include the `openboard`
   datasets in your TrueNAS snapshot tasks too.
-- To update, edit the app and click **Update** (or **Apps › openboard › Pull image**). The image is
-  rebuilt by GitHub Actions on every change to the server.
+- To update: TrueNAS greys out **Update** for custom apps (that's for catalog apps), so pull the new
+  image and restart the app from **System › Shell**:
+
+  ```bash
+  sudo midclt call -j app.pull_images openboard '{"redeploy": true}'
+  ```
+
+  Or: `sudo docker pull ghcr.io/bolaji927/openboard-server:latest`, then **Stop** and **Start** the app.
+  The image is rebuilt by GitHub Actions on every change to the server. The "Version 1.0.0" TrueNAS
+  shows is its own number for the custom app, not OpenBoard's.
 
 ## Without Tailscale
 
