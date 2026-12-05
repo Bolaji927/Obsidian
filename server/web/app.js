@@ -1,0 +1,1787 @@
+// OpenBoard web app. Plain JavaScript, no build step. The server (openboard-server) owns the data and
+// its rules; this page shows it and sends one action per change. Every open page reloads within a
+// second when anything changes, from any device or from the `openboard` command.
+'use strict';
+
+/* ================= Helpers ================= */
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ic = (name, cls = '') => `<i class="ic ${cls}" style="--i:url(/icons/ui/${name}.svg)"></i>`;
+const phone = () => matchMedia('(max-width: 760px)').matches;
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = mac ? '⌘' : 'Ctrl ';
+const byOrder = (a, b) => a.sort_order - b.sort_order;
+function groupBy(list, key) {
+  const map = new Map();
+  for (const item of list) {
+    const k = item[key];
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(item);
+  }
+  for (const items of map.values()) items.sort(byOrder);
+  return map;
+}
+
+/* ================= Constants ================= */
+
+// Apple's system colors, which project and label colors are named after (light values, as the
+// desktop app uses for theme gradients).
+const TOKEN_HEX = { indigo: '#5856D6', blue: '#007AFF', teal: '#30B0C7', green: '#34C759', yellow: '#FFCC00', orange: '#FF9500', red: '#FF3B30', pink: '#FF2D55', purple: '#AF52DE', gray: '#8E8E93' };
+const TOKENS = Object.keys(TOKEN_HEX);
+const tokenVar = (t) => (TOKEN_HEX[t] ? `var(--${t})` : 'var(--gray)');
+const STATUSES = ['backlog', 'todo', 'doing', 'done'];
+const STATUS_NAME = { backlog: 'Backlog', todo: 'To Do', doing: 'In Progress', done: 'Done' };
+const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
+const PRIORITY_NAME = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' };
+const PRIORITY_COLOR = { none: 'var(--text-3)', low: 'var(--blue)', medium: 'var(--yellow)', high: 'var(--orange)', urgent: 'var(--red)' };
+const KINDS = ['task', 'feature', 'improvement', 'bug'];
+const KIND_NAME = { task: 'Task', feature: 'Feature', improvement: 'Improvement', bug: 'Bug' };
+const KIND_COLOR = { task: 'blue', feature: 'indigo', improvement: 'green', bug: 'red' };
+const KIND_ICON = { task: 'square-check', feature: 'sparkles', improvement: 'square-arrow-up-right', bug: 'bug' };
+const ACCENTS = { blue: '#0A84FF', purple: '#BF5AF2', pink: '#FF375F', red: '#FF453A', orange: '#FF9F0A', yellow: '#FFD60A', green: '#30D158', teal: '#40C8E0', indigo: '#5E5CE6', graphite: '#8E8E93' };
+const EMOJI = ['🚀', '✨', '🔥', '💡', '🎯', '📌', '📚', '🧠', '🛠️', '🎨', '🏠', '💼', '🌱', '⭐', '❤️', '🎵', '📷', '✈️', '🍳', '💰', '🧪', '🐛', '📦', '🗂️'];
+let PROJECT_ICONS = {}; // SF Symbol name -> Lucide icon, from the server.
+
+/* ================= Settings and view (per device) ================= */
+
+const DEFAULTS = {
+  appearance: 'system', accent: 'blue', cardDensity: 'comfortable', showTaskID: true, showPriority: true,
+  showDueDate: true, showLabels: true, showModule: true, workLayout: 'board', newTaskPosition: 'top',
+  confirmDeletes: true, themeTint: 'all', cardStyle: 'glass', pageFrame: true, sidebarVisible: true, folded: {},
+};
+const settings = { ...DEFAULTS, ...readJSON('openboard.settings') };
+const saved = readJSON('openboard.view');
+const view = {
+  project: saved.project || null, page: saved.page || 'work', task: null, panelTab: 'details',
+  module: saved.module || null, label: saved.label || null, priorities: [], kinds: [], drawer: false,
+};
+let overlay = null; // the one sheet open over the window
+function readJSON(key) {
+  try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch { return {}; }
+}
+function saveSettings() { localStorage.setItem('openboard.settings', JSON.stringify(settings)); }
+function saveView() { localStorage.setItem('openboard.view', JSON.stringify({ project: view.project, page: view.page, module: view.module, label: view.label })); }
+function setSetting(key, value) { settings[key] = value; saveSettings(); applySettings(); render(); }
+
+/* ================= Data ================= */
+
+let D = null; // the server's state
+const I = {}; // lookups built from it
+let revision = -1;
+const histories = new Map(); // task id -> its changes
+let archived = null; // archived tasks of the current project
+
+function index() {
+  I.project = new Map(D.projects.map((p) => [p.id, p]));
+  I.active = D.projects.filter((p) => !p.archived).sort(byOrder);
+  I.lanes = groupBy(D.lanes, 'project_id');
+  I.lane = new Map(D.lanes.map((l) => [l.id, l]));
+  I.labels = groupBy(D.labels, 'project_id');
+  I.label = new Map(D.labels.map((l) => [l.id, l]));
+  I.modules = groupBy(D.modules, 'project_id');
+  I.module = new Map(D.modules.map((m) => [m.id, m]));
+  I.task = new Map(D.tasks.map((t) => [t.id, t]));
+  I.byLane = groupBy(D.tasks, 'lane_id');
+  I.tasks = groupBy(D.tasks, 'project_id');
+  I.pins = groupBy(D.pins, 'project_id');
+}
+
+const project = () => I.project?.get(view.project);
+const lanesOf = (pid) => I.lanes.get(pid) || [];
+const tasksOf = (pid) => I.tasks.get(pid) || [];
+const labelsOf = (pid) => I.labels.get(pid) || [];
+const modulesOf = (pid) => I.modules.get(pid) || [];
+const ref = (t) => `${I.project.get(t.project_id)?.key || ''}-${t.number}`;
+
+async function api(op, args = {}) {
+  const response = await fetch('/api/call', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, ...args }) });
+  const body = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
+  if (response.status === 401) { showLogin(); throw new Error(body.error); }
+  if (!response.ok) { toast(body.error || 'That didn’t work.', true); throw new Error(body.error); }
+  return body;
+}
+// For actions whose result the page doesn't need: errors show as a toast and the page reloads.
+function send(op, args) { return api(op, args).catch(() => load()); }
+
+let loading = null, loadAgain = false;
+async function load() {
+  if (loading) { loadAgain = true; return loading; }
+  loading = (async () => {
+    try {
+      const response = await fetch('/api/state', { cache: 'no-store' });
+      if (response.status === 401) return showLogin();
+      if (!response.ok) throw new Error(response.statusText);
+      D = await response.json();
+      revision = D.revision;
+      index();
+      if (!project() || project().archived) view.project = I.active[0]?.id || null;
+      if (view.task && !I.task.has(view.task)) view.task = null;
+      if (view.page === 'archive' && project()) archived = await api('archived_tasks', { project_id: view.project }).catch(() => []);
+      if (view.task && view.panelTab === 'history') loadHistory(view.task);
+      setOffline(false);
+      document.getElementById('app').classList.remove('loading');
+      render();
+    } catch {
+      setOffline(true);
+    } finally {
+      loading = null;
+      if (loadAgain) { loadAgain = false; load(); }
+    }
+  })();
+  return loading;
+}
+
+let events = null;
+function connect() {
+  events?.close();
+  events = new EventSource('/api/events');
+  events.addEventListener('revision', (e) => { if (Number(e.data) !== revision) load(); });
+  events.onopen = () => setOffline(false);
+  events.onerror = () => { if (events.readyState === EventSource.CLOSED) setTimeout(connect, 3000); setOffline(true); };
+}
+document.addEventListener('visibilitychange', () => {
+  // Phones pause pages in the background; catch up when it comes back.
+  if (document.visibilityState === 'visible') { load(); if (!events || events.readyState === EventSource.CLOSED) connect(); }
+});
+
+function setOffline(off) {
+  let badge = $('.offline');
+  if (off && !badge && D) { badge = document.createElement('div'); badge.className = 'offline'; badge.textContent = 'Reconnecting…'; document.body.append(badge); }
+  if (!off) badge?.remove();
+}
+
+async function loadHistory(id) {
+  try { histories.set(id, await api('history', { id })); if (view.task === id) renderPanel(); } catch { /* shown as a toast */ }
+}
+
+/* ================= Dates ================= */
+
+const pad = (n) => String(n).padStart(2, '0');
+const dayString = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => dayString(new Date());
+const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysFromToday = (s) => Math.round((parseDay(s) - parseDay(today())) / 86400000);
+function shortDay(s) {
+  const n = daysFromToday(s);
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Tomorrow';
+  if (n === -1) return 'Yesterday';
+  const d = parseDay(s);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+function dueTone(t) {
+  if (!t.due_date) return 0;
+  if (t.status === 'done') return 1;
+  const n = daysFromToday(t.due_date);
+  return n < 0 ? 3 : n <= 1 ? 2 : 1;
+}
+function when(ms) {
+  const d = new Date(ms);
+  const mins = Math.round((Date.now() - ms) / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} min ago`;
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const days = daysFromToday(dayString(d));
+  if (days === 0) return `Today, ${time}`;
+  if (days === -1) return `Yesterday, ${time}`;
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}, ${time}`;
+}
+function greeting() {
+  const h = new Date().getHours();
+  return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/* ================= Theme ================= */
+
+const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbToHex = (rgb) => '#' + rgb.map((v) => pad(Math.round(v).toString(16)).toUpperCase().padStart(2, '0').slice(-2)).join('');
+const mix = (a, b, t) => rgbToHex(hexToRgb(a).map((v, i) => v + (hexToRgb(b)[i] - v) * t));
+function themeStops(p) {
+  const colors = (p?.theme_colors || []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
+  if (colors.length === 0) { const c = TOKEN_HEX[p?.color] || TOKEN_HEX.gray; return [c, c, c]; }
+  if (colors.length === 1) return [colors[0], colors[0], colors[0]];
+  if (colors.length === 2) return [colors[0], mix(colors[0], colors[1], 0.5), colors[1]];
+  return colors.slice(0, 3);
+}
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => settings.appearance === 'dark' || (settings.appearance === 'system' && systemDark.matches);
+
+function applySettings() {
+  const root = document.documentElement.classList;
+  root.toggle('dark', isDark());
+  root.toggle('compact', settings.cardDensity === 'compact');
+  root.toggle('solid-cards', settings.cardStyle === 'solid');
+  root.toggle('no-frame', !settings.pageFrame);
+  document.documentElement.style.setProperty('--accent', ACCENTS[settings.accent] || ACCENTS.blue);
+  applyTheme(project());
+}
+systemDark.addEventListener('change', applySettings);
+
+function applyTheme(p) {
+  const style = document.documentElement.style;
+  const [c1, c2, c3] = themeStops(p);
+  const dark = isDark();
+  const mode = p?.theme_mode || 'auto';
+  const sideDark = settings.themeTint === 'off' ? dark : mode === 'dark' || (mode === 'auto' && dark);
+  const intensity = (p?.theme_intensity ?? 50) / 100;
+  const strength = settings.themeTint === 'off' ? 0 : (0.25 + 0.55 * intensity) * (sideDark ? 0.8 : 1);
+  style.setProperty('--c1', c1); style.setProperty('--c2', c2); style.setProperty('--c3', c3);
+  style.setProperty('--strength', strength.toFixed(3));
+  style.setProperty('--grain', strength > 0 ? (((p?.theme_grain || 0) / 100) * (sideDark ? 0.08 : 0.14)).toFixed(3) : 0);
+  document.documentElement.classList.toggle('side-dark', sideDark);
+  // The phone's status bar takes the top of the sidebar's color.
+  const meta = $$('meta[name=theme-color]');
+  const top = mix(sideDark ? '#212123' : '#F6F6F8', c1, strength);
+  meta.forEach((m) => { m.content = top; m.removeAttribute('media'); });
+}
+
+function makeGrain() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(128, 128);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const v = Math.random() * 255;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
+    image.data[i + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  document.documentElement.style.setProperty('--grain-image', `url(${canvas.toDataURL()})`);
+}
+
+/* ================= Small pieces ================= */
+
+function glyph(p, big = false) {
+  const icon = p?.icon || '';
+  const cls = `glyph${big ? ' big' : ''}`;
+  if (icon && !/^[\x00-\x7F]/.test(icon)) return `<span class="${cls}">${esc(icon)}</span>`;
+  const lucide = PROJECT_ICONS[icon] || PROJECT_ICONS[icon + '.fill'] || (Object.values(PROJECT_ICONS).includes(icon) ? icon : 'folder');
+  return `<span class="${cls}" style="color:${tokenVar(p?.color)}"><i class="ic" style="--i:url(/icons/project/${lucide}.svg)"></i></span>`;
+}
+const kindIcon = (k, size = 16) => `<span class="kind" title="${KIND_NAME[k]}" style="width:${size}px;height:${size}px;border-radius:${size / 4}px;background:color-mix(in srgb, ${tokenVar(KIND_COLOR[k])} 15%, transparent);color:${tokenVar(KIND_COLOR[k])}">${ic(KIND_ICON[k])}</span>`;
+function prioIcon(p) {
+  if (p === 'urgent') return `<span class="prio urgent" title="Urgent"><b>!</b></span>`;
+  if (p === 'none' || !p) return `<span class="prio none" title="No priority"><b></b></span>`;
+  const level = PRIORITIES.indexOf(p);
+  return `<span class="prio" title="${PRIORITY_NAME[p]}" style="--pc:${PRIORITY_COLOR[p]}">${[1, 2, 3].map((n) => `<i class="${n <= level ? 'on' : ''}"></i>`).join('')}</span>`;
+}
+function statusIcon(s) {
+  if (s === 'doing') return `<span class="status" title="In Progress"><span class="half"></span></span>`;
+  const icon = { backlog: 'circle-dashed', todo: 'circle', done: 'circle-check-big' }[s];
+  const color = { backlog: 'var(--text-3)', todo: 'var(--text-2)', done: 'var(--indigo)' }[s];
+  return `<span class="status" title="${STATUS_NAME[s]}" style="color:${color}">${ic(icon)}</span>`;
+}
+const labelChip = (l) => `<span class="chip"><i class="dot" style="background:${tokenVar(l.color)}"></i><span>${esc(l.name)}</span></span>`;
+function dueChip(t) {
+  if (!t.due_date) return '';
+  const tone = dueTone(t);
+  return `<span class="chip ${tone === 3 ? 'overdue' : tone === 2 ? 'soon' : ''}">${ic('calendar', 's11')}<span>${shortDay(t.due_date)}</span></span>`;
+}
+function emptyState(icon, title, text, action = '') {
+  return `<div class="empty">${ic(icon)}<h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}${action}</div>`;
+}
+
+function filtered(tasks) {
+  return tasks.filter((t) =>
+    (!view.module || t.module_id === view.module) &&
+    (!view.label || t.label_ids.includes(view.label)) &&
+    (view.priorities.length === 0 || view.priorities.includes(t.priority)) &&
+    (view.kinds.length === 0 || view.kinds.includes(t.kind)));
+}
+const filtering = () => view.module || view.label || view.priorities.length || view.kinds.length;
+
+/* ================= Rendering ================= */
+
+const typing = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'button'].includes(el.type)) || el.isContentEditable);
+
+// Updates a region to new HTML in place: elements that stay keep their focus, typed text, and
+// scroll position, so a change from another device never interrupts typing (and the phone's
+// keyboard stays up).
+const scrollMemory = new Map();
+function patch(el, html) {
+  const before = new Map();
+  $$('[data-scroll]', el).forEach((n) => { before.set(n, n.dataset.scroll); scrollMemory.set(n.dataset.scroll, [n.scrollLeft, n.scrollTop]); });
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  morphChildren(el, tpl.content);
+  $$('[data-scroll]', el).forEach((n) => {
+    if (before.get(n) === n.dataset.scroll) return;
+    const [left, top] = scrollMemory.get(n.dataset.scroll) || [0, 0];
+    n.scrollLeft = left; n.scrollTop = top;
+  });
+}
+function morphChildren(a, b) {
+  const old = [...a.childNodes], fresh = [...b.childNodes];
+  fresh.forEach((y, i) => { if (old[i]) morph(old[i], y); else a.appendChild(y); });
+  for (let i = fresh.length; i < old.length; i++) a.removeChild(old[i]);
+}
+function morph(x, y) {
+  if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { x.replaceWith(y); return; }
+  if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+  for (const { name } of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+  for (const { name, value } of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+  if (x.tagName === 'INPUT' || x.tagName === 'TEXTAREA') {
+    if (x.type === 'checkbox') x.checked = y.hasAttribute('checked');
+    else if (x !== document.activeElement) {
+      const value = x.tagName === 'TEXTAREA' ? y.textContent : y.getAttribute('value') ?? '';
+      if (x.value !== value) x.value = value;
+    }
+    if (x.tagName === 'TEXTAREA') return;
+  }
+  morphChildren(x, y);
+}
+
+let renderLater = false;
+function render() {
+  if (!D) return;
+  if (drag) { renderLater = true; return; }
+  const app = document.getElementById('app');
+  app.classList.toggle('no-sidebar', !settings.sidebarVisible);
+  app.classList.toggle('panel-open', !!view.task);
+  app.classList.toggle('drawer', view.drawer);
+  applyTheme(project());
+  document.title = view.page === 'home' || !project() ? 'OpenBoard' : `${project().name} — OpenBoard`;
+  patch($('#sidebar'), sidebarHTML());
+  patch($('#topbar'), topbarHTML());
+  patch($('#page'), pageHTML());
+  renderPanel();
+  renderOverlay();
+  if (phone()) syncLaneTabs();
+}
+
+/* ---------- Sidebar ---------- */
+
+function sidebarHTML() {
+  const p = project();
+  const page = view.page;
+  const rows = [];
+  rows.push(`<button class="row ${page === 'home' ? 'on' : ''}" data-act="go" data-page="home">${ic('house')}<span class="label">Home</span></button>`);
+  if (p) {
+    const open = tasksOf(p.id).filter((t) => t.status !== 'done').length;
+    rows.push(`<div class="space-head">${glyph(p, true)}<span class="name">${esc(p.name)}</span><button class="btn bare round small" data-act="project-menu" title="Project">${ic('ellipsis')}</button></div>`);
+    const tab = (id, icon, label, count = '') => `<button class="row ${page === id && !(id === 'work' && (view.module || view.label)) ? 'on' : ''}" data-act="go" data-page="${id}">${ic(icon)}<span class="label">${label}</span>${count !== '' ? `<span class="count">${count}</span>` : ''}</button>`;
+    rows.push(tab('overview', 'layout-grid', 'Overview'), tab('work', 'columns-3', 'Work items', open), tab('modules', 'package', 'Modules'), tab('labels', 'tag', 'Labels'), tab('archive', 'archive', 'Archive'));
+
+    const pins = (I.pins.get(p.id) || []).map((pin) => {
+      if (pin.kind === 'task') {
+        const t = I.task.get(pin.item_id);
+        return t && `<button class="row ${view.task === t.id ? 'on' : ''}" data-act="task" data-id="${t.id}">${kindIcon(t.kind, 15)}<span class="label">${esc(t.title)}</span></button>`;
+      }
+      const m = I.module.get(pin.item_id);
+      return m && `<button class="row" data-act="filter-module" data-id="${m.id}">${ic('package')}<span class="label">${esc(m.name)}</span></button>`;
+    }).filter(Boolean);
+    if (pins.length) rows.push(section('pins', 'Pinned', pins.join('')));
+
+    const modules = modulesOf(p.id).map((m) => {
+      const n = tasksOf(p.id).filter((t) => t.module_id === m.id && t.status !== 'done').length;
+      return `<button class="row ${page === 'work' && view.module === m.id ? 'on' : ''}" data-act="filter-module" data-id="${m.id}">${ic('package')}<span class="label">${esc(m.name)}</span><span class="count">${n || ''}</span></button>`;
+    }).join('');
+    rows.push(section('modules', 'Modules', modules || `<div class="row" style="color:var(--side-text-2)">No modules</div>`, 'new-module'));
+
+    const labels = labelsOf(p.id).map((l) => {
+      const n = tasksOf(p.id).filter((t) => t.label_ids.includes(l.id) && t.status !== 'done').length;
+      return `<button class="row ${page === 'work' && view.label === l.id ? 'on' : ''}" data-act="filter-label" data-id="${l.id}"><i class="dot" style="background:${tokenVar(l.color)}"></i><span class="label">${esc(l.name)}</span><span class="count">${n || ''}</span></button>`;
+    }).join('');
+    rows.push(section('labels', 'Labels', labels || `<div class="row" style="color:var(--side-text-2)">No labels</div>`, 'new-label'));
+  }
+  const dots = I.active.map((q) => `<button class="sdot ${q.id === view.project && page !== 'home' ? 'on' : ''}" data-act="space" data-id="${q.id}" title="${esc(q.name)}">${q.id === view.project ? glyph(q) : '<i class="d"></i>'}</button>`).join('');
+  return `
+    <div class="side-top">
+      <button class="side-search" data-act="search">${ic('search', 's13')}<span>Search</span><kbd>${MOD}K</kbd></button>
+      <button class="btn bare round desktop-only" data-act="toggle-sidebar" title="Hide sidebar (${MOD}\\)" style="color:var(--side-text-2)">${ic('panel-left')}</button>
+    </div>
+    <div class="side-scroll" data-scroll="side">${rows.join('')}</div>
+    <div class="spacebar">
+      <button class="btn bare round" data-act="projects" title="All projects" style="color:var(--side-text-2)">${ic('list')}</button>
+      <div class="dots" data-scroll="dots">${dots}</div>
+      <button class="btn bare round" data-act="new-project" title="New project" style="color:var(--side-text-2)">${ic('plus')}</button>
+    </div>`;
+}
+
+function section(id, title, body, add) {
+  const folded = settings.folded[id];
+  return `<div class="section"><button class="section-title ${folded ? 'folded' : ''}" data-act="fold" data-id="${id}">${ic('chevron-down', 's11')}${title}${add ? `<span class="add btn bare round small" data-act="${add}" title="New">${ic('plus', 's13')}</span>` : ''}</button>${folded ? '' : body}</div>`;
+}
+
+/* ---------- Phone top bar ---------- */
+
+function topbarHTML() {
+  const p = project();
+  const home = view.page === 'home' || !p;
+  return `
+    <button class="btn bare round" data-act="open-drawer" aria-label="Menu">${ic('panel-left')}</button>
+    <button class="title" data-act="switch-project">${home ? `${ic('house', 's17')}<span>Home</span>` : `${glyph(p)}<span>${esc(p.name)}</span>`}${ic('chevron-down', 's11')}</button>
+    <button class="btn bare round" data-act="search" aria-label="Search">${ic('search')}</button>
+    ${home ? '' : `<button class="btn bare round" data-act="project-menu" aria-label="Project">${ic('ellipsis')}</button>`}`;
+}
+
+/* ---------- Pages ---------- */
+
+function pageHTML() {
+  const p = project();
+  if (!p && view.page !== 'home') {
+    return emptyState('folder', 'No projects yet', 'A project holds work items, lanes, labels, and modules.', `<button class="btn primary" data-act="new-project">${ic('plus')} New project</button>`);
+  }
+  const fab = `<button class="fab" data-act="new-task" aria-label="New work item">${ic('plus')}</button>`;
+  switch (view.page) {
+    case 'home': return homeHTML() + (p ? fab : '');
+    case 'overview': return overviewHTML(p) + fab;
+    case 'modules': return modulesHTML(p);
+    case 'labels': return labelsHTML(p);
+    case 'archive': return archiveHTML(p);
+    default: return workHTML(p) + fab;
+  }
+}
+
+function pageHead(title, extra = '') {
+  return `<div class="page-head"><h1>${title}</h1><span class="grow"></span>${extra}</div>`;
+}
+
+function workHTML(p) {
+  const lanes = lanesOf(p.id);
+  const list = settings.workLayout === 'list';
+  const title = view.module ? `${ic('package', 's17')} ${esc(I.module.get(view.module)?.name)}` : view.label ? `<i class="dot" style="width:10px;height:10px;border-radius:50%;background:${tokenVar(I.label.get(view.label)?.color)}"></i> ${esc(I.label.get(view.label)?.name)}` : 'Work items';
+  const head = pageHead(title, `
+    <button class="btn round ${filtering() ? 'primary' : ''}" data-act="filter-menu" title="Filter">${ic('list-filter')}</button>
+    <button class="btn round" data-act="display-menu" title="Display">${ic('sliders-horizontal')}</button>
+    <div class="seg desktop-only"><button class="${list ? '' : 'on'}" data-act="layout" data-v="board">${ic('columns-3', 's13')}Board</button><button class="${list ? 'on' : ''}" data-act="layout" data-v="list">${ic('list', 's13')}List</button></div>
+    <button class="btn primary desktop-only" data-act="new-task">${ic('plus', 's13')}New</button>`);
+  const chips = [];
+  if (view.module) chips.push(['module', 'package', I.module.get(view.module)?.name]);
+  if (view.label) chips.push(['label', 'tag', I.label.get(view.label)?.name]);
+  view.priorities.forEach((v) => chips.push([`priority:${v}`, null, PRIORITY_NAME[v]]));
+  view.kinds.forEach((v) => chips.push([`kind:${v}`, null, KIND_NAME[v]]));
+  const chipbar = chips.length ? `<div class="chipbar">${chips.map(([k, icon, name]) => `<span class="filter-chip">${icon ? ic(icon, 's11') : ''}${esc(name)}<button data-act="unfilter" data-k="${k}" aria-label="Remove">${ic('x', 's11')}</button></span>`).join('')}${chips.length > 1 ? `<button class="btn small bare" data-act="unfilter" data-k="all">Clear</button>` : ''}</div>` : '';
+  if (lanes.length === 0) return head + emptyState('columns-3', 'No lanes', 'Add a lane to start.');
+  const tabs = !list ? `<div class="lane-tabs">${lanes.map((l, i) => `<button data-act="lane-tab" data-i="${i}">${statusIcon(l.status)}${esc(l.name)}<span class="n">${filtered(I.byLane.get(l.id) || []).length}</span></button>`).join('')}</div>` : '';
+  return head + chipbar + tabs + (list ? listHTML(p, lanes) : boardHTML(p, lanes));
+}
+
+function boardHTML(p, lanes) {
+  const lane = (l) => {
+    const tasks = filtered(I.byLane.get(l.id) || []);
+    return `<section class="lane" data-lane="${l.id}">
+      <div class="lane-head">${statusIcon(l.status)}<span>${esc(l.name)}</span><span class="n">${tasks.length}</span><span class="grow"></span>
+        <button class="btn bare round small" data-act="lane-menu" data-id="${l.id}" title="Lane">${ic('ellipsis', 's13')}</button>
+        <button class="btn bare round small" data-act="new-task" data-lane="${l.id}" title="New work item">${ic('plus', 's13')}</button></div>
+      <div class="cards" data-scroll="lane-${l.id}">${tasks.map(cardHTML).join('')}</div>
+      ${l.status !== 'done' ? `<button class="lane-add" data-act="new-task" data-lane="${l.id}">${ic('plus', 's13')}New work item</button>` : ''}
+    </section>`;
+  };
+  return `<div class="content" style="overflow:hidden"><div class="board" data-scroll="board-${p.id}">${lanes.map(lane).join('')}
+    <div class="new-lane"><button class="btn bare" data-act="new-lane">${ic('plus', 's13')}New lane</button></div></div></div>`;
+}
+
+function cardHTML(t) {
+  const labels = settings.showLabels ? t.label_ids.map((id) => I.label.get(id)).filter(Boolean) : [];
+  const module = settings.showModule && t.module_id && I.module.get(t.module_id);
+  const chips = [];
+  if (settings.showPriority && t.priority !== 'none') chips.push(`<span class="chip">${prioIcon(t.priority)}</span>`);
+  labels.slice(0, 2).forEach((l) => chips.push(labelChip(l)));
+  if (labels.length > 2) chips.push(`<span class="chip">+${labels.length - 2}</span>`);
+  if (module) chips.push(`<span class="chip">${ic('package', 's11')}<span>${esc(module.name)}</span></span>`);
+  return `<div class="card ${view.task === t.id ? 'on' : ''} ${t.status === 'done' ? 'done' : ''}" data-act="task" data-id="${t.id}" data-task="${t.id}">
+    ${settings.showTaskID ? `<div class="meta">${kindIcon(t.kind)}<span>${esc(ref(t))}</span></div>` : ''}
+    <div class="title">${esc(t.title)}</div>
+    ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
+    ${settings.showDueDate && t.due_date ? `<div class="chips">${dueChip(t)}</div>` : ''}
+  </div>`;
+}
+
+function taskRow(t, withProject = false) {
+  const labels = settings.showLabels ? t.label_ids.map((id) => I.label.get(id)).filter(Boolean) : [];
+  const p = I.project.get(t.project_id);
+  return `<button class="trow ${view.task === t.id ? 'on' : ''}" data-act="task" data-id="${t.id}">
+    ${statusIcon(t.status)}${settings.showTaskID ? `${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span>` : ''}
+    <span class="title">${esc(t.title)}</span>
+    <span class="chips">${labels.slice(0, 2).map(labelChip).join('')}${settings.showDueDate ? dueChip(t) : ''}</span>
+    ${settings.showPriority ? prioIcon(t.priority) : ''}
+    ${withProject && p ? `<span class="proj">${glyph(p)}${esc(p.name)}</span>` : ''}
+  </button>`;
+}
+
+function listHTML(p, lanes) {
+  const groups = lanes.map((l) => {
+    const tasks = filtered(I.byLane.get(l.id) || []);
+    return `<div class="group-head">${statusIcon(l.status)}${esc(l.name)}<span class="n">${tasks.length}</span><span style="flex:1"></span><button class="btn bare round small" data-act="new-task" data-lane="${l.id}">${ic('plus', 's13')}</button></div>
+      ${tasks.map((t) => taskRow(t)).join('')}`;
+  }).join('');
+  return `<div class="content" data-scroll="list-${p.id}"><div class="list">${groups}</div></div>`;
+}
+
+function homeHTML() {
+  const open = D.tasks.filter((t) => t.status !== 'done' && I.project.get(t.project_id) && !I.project.get(t.project_id).archived);
+  const overdue = open.filter((t) => t.due_date && daysFromToday(t.due_date) < 0).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const week = open.filter((t) => t.due_date && daysFromToday(t.due_date) >= 0 && daysFromToday(t.due_date) <= 7).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const doing = open.filter((t) => t.status === 'doing');
+  const doneWeek = D.tasks.filter((t) => t.status === 'done' && t.completed_at && Date.now() - t.completed_at < 7 * 86400000);
+  const tile = (n, what, icon, color) => `<div class="tile"><span class="num" style="color:${n && color ? color : 'inherit'}">${n}</span><span class="what">${ic(icon, 's13')}${what}</span></div>`;
+  const block = (title, icon, tasks, emptyText) => `<div class="block"><h3>${ic(icon, 's13')}${title}<span class="n">${tasks.length}</span></h3>
+    <div class="box">${tasks.length ? tasks.map((t) => taskRow(t, true)).join('') : `<div class="trow" style="color:var(--text-3)">${emptyText}</div>`}</div></div>`;
+  const projects = I.active.map((p) => {
+    const tasks = tasksOf(p.id);
+    const done = tasks.filter((t) => t.status === 'done').length;
+    return `<button class="tile" data-act="space" data-id="${p.id}"><span class="what" style="color:var(--text);font-weight:600;font-size:13px">${glyph(p)}${esc(p.name)}</span>
+      <span class="what">${tasks.length - done} open · ${done} done</span><div class="progress"><i style="width:${tasks.length ? (100 * done) / tasks.length : 0}%;background:${tokenVar(p.color)}"></i></div></button>`;
+  }).join('');
+  return `<div class="content" data-scroll="home"><div class="home">
+    <h2>${greeting()}</h2><p class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
+    <div class="tiles">${tile(overdue.length, 'Overdue', 'circle-alert', 'var(--red)')}${tile(week.length, 'Due this week', 'calendar')}${tile(doing.length, 'In progress', 'circle-dashed', 'var(--orange)')}${tile(doneWeek.length, 'Done this week', 'circle-check-big', 'var(--indigo)')}</div>
+    ${block('Overdue', 'circle-alert', overdue, 'Nothing overdue.')}
+    ${block('Due this week', 'calendar', week, 'Nothing due in the next seven days.')}
+    ${block('In progress', 'circle-dashed', doing, 'Nothing in progress.')}
+    ${I.active.length ? `<div class="block"><h3>${ic('layers', 's13')}Projects</h3><div class="tiles">${projects}</div></div>` : ''}
+  </div></div>`;
+}
+
+function overviewHTML(p) {
+  const tasks = tasksOf(p.id);
+  const count = (s) => tasks.filter((t) => t.status === s).length;
+  const done = count('done');
+  const overdue = tasks.filter((t) => t.status !== 'done' && t.due_date && daysFromToday(t.due_date) < 0);
+  const tile = (n, what, s) => `<button class="tile" data-act="go" data-page="work"><span class="num">${n}</span><span class="what">${statusIcon(s)}${what}</span></button>`;
+  const modules = modulesOf(p.id).map((m) => {
+    const mt = tasks.filter((t) => t.module_id === m.id);
+    const md = mt.filter((t) => t.status === 'done').length;
+    return `<button class="trow" data-act="filter-module" data-id="${m.id}">${ic('package')}<span class="title">${esc(m.name)}</span><span class="progress" style="max-width:160px"><i style="width:${mt.length ? (100 * md) / mt.length : 0}%"></i></span><span class="ref" style="text-align:right">${md}/${mt.length}</span></button>`;
+  }).join('');
+  const doing = tasks.filter((t) => t.status === 'doing');
+  return `<div class="content" data-scroll="overview"><div class="home">
+    <h2 style="display:flex;align-items:center;gap:12px">${glyph(p, true)}${esc(p.name)}</h2>
+    <p class="sub">${tasks.length} work items · ${tasks.length ? Math.round((100 * done) / tasks.length) : 0}% done${overdue.length ? ` · <span style="color:var(--red)">${overdue.length} overdue</span>` : ''}</p>
+    <div class="tiles">${tile(count('backlog'), 'Backlog', 'backlog')}${tile(count('todo'), 'To Do', 'todo')}${tile(count('doing'), 'In Progress', 'doing')}${tile(done, 'Done', 'done')}</div>
+    <div class="block"><h3>Progress</h3><div class="box" style="padding:14px"><div class="progress" style="height:8px"><i style="width:${tasks.length ? (100 * done) / tasks.length : 0}%;background:${tokenVar(p.color)}"></i></div></div></div>
+    ${overdue.length ? `<div class="block"><h3>${ic('circle-alert', 's13')}Overdue<span class="n">${overdue.length}</span></h3><div class="box">${overdue.map((t) => taskRow(t)).join('')}</div></div>` : ''}
+    <div class="block"><h3>${ic('circle-dashed', 's13')}In progress<span class="n">${doing.length}</span></h3><div class="box">${doing.length ? doing.map((t) => taskRow(t)).join('') : `<div class="trow" style="color:var(--text-3)">Nothing in progress.</div>`}</div></div>
+    ${modules ? `<div class="block"><h3>${ic('package', 's13')}Modules</h3><div class="box">${modules}</div></div>` : ''}
+  </div></div>`;
+}
+
+function modulesHTML(p) {
+  const tasks = tasksOf(p.id);
+  const cards = modulesOf(p.id).map((m) => {
+    const mt = tasks.filter((t) => t.module_id === m.id);
+    const md = mt.filter((t) => t.status === 'done').length;
+    return `<div class="mod"><button class="btn bare round small menu-btn" data-act="module-menu" data-id="${m.id}">${ic('ellipsis', 's13')}</button>
+      <span class="t">${ic('package')}${esc(m.name)}</span><span class="d">${esc(m.description)}</span>
+      <span class="p"><span class="progress"><i style="width:${mt.length ? (100 * md) / mt.length : 0}%"></i></span>${md}/${mt.length}</span>
+      <button class="btn small" data-act="filter-module" data-id="${m.id}" style="align-self:flex-start">Work items ${ic('arrow-right', 's11')}</button></div>`;
+  }).join('');
+  return pageHead('Modules', `<button class="btn primary" data-act="new-module">${ic('plus', 's13')}New module</button>`) +
+    `<div class="content" data-scroll="modules"><div class="home" style="padding-top:6px">${cards ? `<div class="mods">${cards}</div>` : emptyState('package', 'No modules', 'A module groups work items into a larger piece of work, like an epic.')}</div></div>`;
+}
+
+function labelsHTML(p) {
+  const tasks = tasksOf(p.id);
+  const rows = labelsOf(p.id).map((l) => `<div class="lrow"><i class="dot" style="background:${tokenVar(l.color)}"></i><span class="name">${esc(l.name)}</span>
+    <span class="n">${tasks.filter((t) => t.label_ids.includes(l.id)).length} items</span>
+    <button class="btn bare round small" data-act="filter-label" data-id="${l.id}" title="Show work items">${ic('arrow-right', 's13')}</button>
+    <button class="btn bare round small" data-act="label-menu" data-id="${l.id}">${ic('ellipsis', 's13')}</button></div>`).join('');
+  return pageHead('Labels', `<button class="btn primary" data-act="new-label">${ic('plus', 's13')}New label</button>`) +
+    `<div class="content" data-scroll="labels"><div class="home" style="padding-top:6px">${rows ? `<div class="box">${rows}</div>` : emptyState('tag', 'No labels', 'Labels mark work items across lanes, like Bug or Design.')}</div></div>`;
+}
+
+function archiveHTML(p) {
+  const list = (archived || []).filter((t) => t.project_id === p.id).sort((a, b) => (b.archived_at || 0) - (a.archived_at || 0));
+  const rows = list.map((t) => `<div class="trow">${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span><span class="title">${esc(t.title)}</span>
+    <span class="proj desktop-only">${when(t.archived_at)}</span>
+    <button class="btn small" data-act="restore" data-id="${t.id}">${ic('archive-restore', 's13')}Restore</button>
+    <button class="btn small round danger" data-act="delete-archived" data-id="${t.id}" title="Delete">${ic('trash-2', 's13')}</button></div>`).join('');
+  return pageHead('Archive') + `<div class="content" data-scroll="archive"><div class="home" style="padding-top:6px">${rows ? `<div class="box">${rows}</div>` : emptyState('archive', 'Nothing archived', 'Archived work items leave the board and search, keep their history, and come back with Restore.')}</div></div>`;
+}
+
+/* ---------- Task panel ---------- */
+
+let editingNotes = false;
+function renderPanel() {
+  const el = $('#panel');
+  const t = view.task && I.task.get(view.task);
+  el.inert = !t;
+  if (!t) return;
+  const lane = I.lane.get(t.lane_id);
+  const module = t.module_id && I.module.get(t.module_id);
+  const labels = t.label_ids.map((id) => I.label.get(id)).filter(Boolean);
+  const pinned = (I.pins.get(t.project_id) || []).some((p) => p.kind === 'task' && p.item_id === t.id);
+  const details = `
+    <div class="props">
+      <span class="k">Status</span><button class="prop" data-act="pick-lane">${statusIcon(t.status)}${esc(lane?.name)}</button>
+      <span class="k">Priority</span><button class="prop ${t.priority === 'none' ? 'placeholder' : ''}" data-act="pick-priority">${prioIcon(t.priority)}${PRIORITY_NAME[t.priority]}</button>
+      <span class="k">Type</span><button class="prop" data-act="pick-kind">${kindIcon(t.kind)}${KIND_NAME[t.kind]}</button>
+      <span class="k">Due date</span><label class="prop ${t.due_date ? '' : 'placeholder'}">${ic('calendar', 's13')}<input type="date" value="${t.due_date || ''}" data-change="due" aria-label="Due date">${t.due_date ? `<span style="color:${dueTone(t) === 3 ? 'var(--red)' : 'var(--text-3)'};font-size:12px">${shortDay(t.due_date)}</span>` : ''}</label>
+      <span class="k">Module</span><button class="prop ${module ? '' : 'placeholder'}" data-act="pick-module">${ic('package', 's13')}${module ? esc(module.name) : 'None'}</button>
+      <span class="k">Labels</span><button class="prop ${labels.length ? '' : 'placeholder'}" data-act="pick-labels">${labels.length ? labels.map(labelChip).join('') : `${ic('tag', 's13')}None`}</button>
+    </div>
+    <div class="formlabel" style="margin-bottom:4px">Notes</div>
+    ${editingNotes
+      ? `<textarea class="notes-edit" data-input="notes" data-keep="notes" placeholder="Write in Markdown: # heading, - list, - [ ] checklist, **bold**, \`code\`">${esc(t.notes)}</textarea><div class="save-hint">Saves when you pause or leave the field.</div>`
+      : `<div class="notes-view md ${t.notes ? '' : 'placeholder'}" data-act="edit-notes">${t.notes ? markdown(t.notes) : 'Add notes…'}</div>`}`;
+  const changes = histories.get(t.id);
+  const historyHTML = !changes ? `<div class="empty">Loading…</div>` : changes.length === 0 ? emptyState('history', 'No history yet', '') :
+    `<div class="history">${[...changes].sort((a, b) => b.at - a.at).map(changeHTML).join('')}</div>`;
+  patch(el, `
+    <div class="panel-head">${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span><span class="grow"></span>
+      <button class="btn bare round" data-act="task-menu" title="More">${ic('ellipsis')}</button>
+      <button class="btn bare round" data-act="close-panel" title="Close (Esc)">${ic(phone() ? 'chevron-down' : 'x')}</button></div>
+    <div class="panel-body" data-scroll="panel-${t.id}">
+      <textarea class="title-input" rows="1" data-input="title" data-keep="title" aria-label="Title">${esc(t.title)}</textarea>
+      ${pinned ? `<div style="color:var(--text-3);font-size:11.5px;display:flex;gap:5px;align-items:center;margin-top:2px">${ic('pin', 's11')}Pinned</div>` : ''}
+      <div class="tabs"><button class="${view.panelTab === 'details' ? 'on' : ''}" data-act="panel-tab" data-v="details">Details</button><button class="${view.panelTab === 'history' ? 'on' : ''}" data-act="panel-tab" data-v="history">History</button></div>
+      ${view.panelTab === 'history' ? historyHTML : details}
+    </div>`);
+  autosize($('.title-input', el));
+  autosize($('.notes-edit', el));
+}
+
+function changeHTML(c) {
+  const icons = { created: 'circle-plus', title: 'type', notes: 'text-align-start', status: 'columns-3', type: 'square-check', priority: 'sliders-horizontal', 'due date': 'calendar', module: 'package', labels: 'tag', cycle: 'history', archived: 'archive' };
+  const name = c.field === 'created' ? 'Created' : c.field[0].toUpperCase() + c.field.slice(1);
+  const clip = (s) => (s.length > 160 ? s.slice(0, 160) + '…' : s);
+  let vals = '';
+  if (c.field === 'created') vals = c.new_value ? `in ${esc(c.new_value)}` : '';
+  else if (c.field === 'notes') vals = c.new_value ? esc(clip(c.new_value)) : '<s>removed</s>';
+  else vals = `${c.old_value ? `<s>${esc(clip(c.old_value))}</s> → ` : ''}${c.new_value ? esc(clip(c.new_value)) : 'None'}`;
+  return `<div class="change">${ic(icons[c.field] || 'pencil')}<div><div class="what">${esc(name)}</div><div class="vals">${vals}</div><div class="when">${when(c.at)}</div></div></div>`;
+}
+
+function autosize(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
+}
+
+/* ---------- Markdown, for notes ---------- */
+
+function inline(s) {
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = esc(s)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\w)/g, '$1<em>$2</em>')
+    .replace(/(^|[^_\w])_(?!\s)(.+?)_(?!\w)/g, '$1<em>$2</em>')
+    .replace(/~~(.+?)~~/g, '<s>$1</s>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+}
+
+function markdown(text) {
+  const lines = text.split('\n');
+  const out = [];
+  let list = null; // 'ul' | 'ol' | 'check'
+  const close = () => { if (list) { out.push(list === 'ol' ? '</ol>' : '</ul>'); list = null; } };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if ((m = line.match(/^```\s*([\w+-]*)/))) {
+      close();
+      const lang = m[1];
+      const body = [];
+      while (++i < lines.length && !lines[i].startsWith('```')) body.push(lines[i]);
+      out.push(`<pre>${lang ? `<span class="lang">${esc(lang)}</span>` : ''}<code>${esc(body.join('\n'))}</code></pre>`);
+    } else if ((m = line.match(/^(#{1,3})\s+(.*)/))) {
+      close(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      close(); out.push('<hr>');
+    } else if ((m = line.match(/^\s*[-*+]\s+\[( |x|X)\]\s?(.*)/))) {
+      if (list !== 'check') { close(); out.push('<ul class="check">'); list = 'check'; }
+      const done = m[1] !== ' ';
+      out.push(`<li class="${done ? 'checked' : ''}"><input type="checkbox" ${done ? 'checked' : ''} data-act="check" data-line="${i}"><span>${inline(m[2])}</span></li>`);
+    } else if ((m = line.match(/^\s*[-*+]\s+(.*)/))) {
+      if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
+      if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^>\s?(.*)/))) {
+      close(); out.push(`<blockquote>${inline(m[1])}</blockquote>`);
+    } else if (line.trim() === '') {
+      close();
+    } else {
+      close(); out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  close();
+  return out.join('');
+}
+
+/* ================= Menus ================= */
+
+let menuItems = [], lastMenuAt = { x: 100, y: 100 };
+function openMenu(anchor, items, { keepOpen = false } = {}) {
+  menuItems = items;
+  const host = $('#menu');
+  const sheet = phone();
+  host.innerHTML = `<div class="menu-backdrop ${sheet ? 'dim' : ''}" data-act="close-menu"></div><div class="menu ${sheet ? 'sheetlike' : ''}" role="menu">${items.map((it, i) => {
+    if (it === '-') return '<div class="msep"></div>';
+    if (it.head) return `<div class="mhead">${esc(it.head)}</div>`;
+    return `<button class="mi ${it.danger ? 'danger' : ''}" data-act="menu-item" data-i="${i}" role="menuitem">${it.html || (it.icon ? ic(it.icon) : '')}<span class="lbl">${esc(it.label)}</span>${it.sub ? `<span class="sub">${esc(it.sub)}</span>` : ''}${it.checked ? `<span class="check">${ic('check', 's13')}</span>` : ''}</button>`;
+  }).join('')}</div>`;
+  host.dataset.keep = keepOpen ? '1' : '';
+  const menu = $('.menu', host);
+  if (!sheet) {
+    if (anchor instanceof Element && !anchor.isConnected) anchor = lastMenuAt;
+    lastMenuAt = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
+    const r = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y };
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    let left = Math.min(r.left, innerWidth - w - 8);
+    let top = r.bottom + 4;
+    if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+    menu.style.left = Math.max(8, left) + 'px';
+    menu.style.top = top + 'px';
+  }
+}
+function closeMenu() { $('#menu').innerHTML = ''; menuItems = []; }
+
+const choice = (label, checked, act, extra = {}) => ({ label, checked, act, ...extra });
+
+/* ================= Overlays (sheets) ================= */
+
+function openOverlay(kind, data = {}) {
+  closeMenu();
+  overlay = { kind, ...data };
+  view.drawer = false;
+  render();
+  setTimeout(() => $('#overlay [autofocus]')?.focus(), 30);
+}
+function closeOverlay() {
+  if (overlay?.kind === 'theme') saveTheme();
+  const resolve = overlay?.resolve;
+  overlay = null;
+  $('#overlay').innerHTML = '';
+  resolve?.(null);
+  render();
+}
+
+function renderOverlay() {
+  const host = $('#overlay');
+  if (!overlay) { host.innerHTML = ''; return; }
+  const html = {
+    search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
+    ask: askHTML, projects: projectsHTML,
+  }[overlay.kind]?.();
+  if (html == null) return;
+  const existing = $('.scrim', host);
+  if (existing && existing.dataset.kind === overlay.kind) {
+    patch(existing, html);
+  } else {
+    host.innerHTML = `<div class="scrim" data-kind="${overlay.kind}" data-act="scrim">${html}</div>`;
+  }
+}
+
+/* ---------- Search and commands ---------- */
+
+function commands() {
+  const p = project();
+  const list = [
+    { label: 'New work item', icon: 'plus', sub: 'N', run: () => newTask() },
+    { label: 'New project', icon: 'folder', run: () => openProjectSheet() },
+    { label: 'Home', icon: 'house', sub: 'Alt 0', run: () => go('home') },
+    p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
+    { label: settings.workLayout === 'list' ? 'Show as board' : 'Show as list', icon: settings.workLayout === 'list' ? 'columns-3' : 'list', run: () => { setSetting('workLayout', settings.workLayout === 'list' ? 'board' : 'list'); go('work'); } },
+    { label: isDark() ? 'Light appearance' : 'Dark appearance', icon: isDark() ? 'sun' : 'moon', run: () => setSetting('appearance', isDark() ? 'light' : 'dark') },
+    { label: settings.sidebarVisible ? 'Hide sidebar' : 'Show sidebar', icon: 'panel-left', sub: `${MOD}\\`, run: () => setSetting('sidebarVisible', !settings.sidebarVisible) },
+    { label: 'Export everything', icon: 'download', run: () => exportData() },
+    p && { label: `Export ${p.name}`, icon: 'download', run: () => exportData(p) },
+    { label: 'Import…', icon: 'upload', run: () => importData() },
+    { label: 'Settings', icon: 'settings', sub: `${MOD},`, run: () => openOverlay('settings') },
+  ];
+  return list.filter(Boolean);
+}
+
+function searchHTML() {
+  const q = overlay.query || '';
+  const r = overlay.results;
+  const items = [];
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const cmds = commands().filter((c) => words.every((w) => c.label.toLowerCase().includes(w)));
+  if (r && q) {
+    r.tasks.forEach((t) => items.push({ html: `${kindIcon(t.kind)}`, label: t.title, sub: ref(t), run: () => openTask(t.id) }));
+    r.projects.forEach((p) => items.push({ html: glyph(p), label: p.name, sub: 'Project', run: () => openSpace(p.id) }));
+    r.modules.forEach((m) => items.push({ icon: 'package', label: m.name, sub: I.project.get(m.project_id)?.name, run: () => { view.project = m.project_id; filterModule(m.id); } }));
+  }
+  if (!q) I.active.forEach((p) => items.push({ html: glyph(p), label: p.name, sub: 'Project', run: () => openSpace(p.id) }));
+  cmds.forEach((c) => items.push(c));
+  overlay.items = items;
+  const hl = Math.min(overlay.hl || 0, items.length - 1);
+  return `<div class="sheet palette" role="dialog" aria-label="Search">
+    <div class="search-line">${ic('search', 's17')}<input autofocus placeholder="Search work items, projects, modules, or commands" value="${esc(q)}" data-input="search" data-keep="search" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="btn bare small phone-only" data-act="close-overlay">Cancel</button></div>
+    <div class="results">${items.length ? items.map((it, i) => `<button class="mi ${i === hl ? 'hl' : ''}" data-act="search-pick" data-i="${i}">${it.html || ic(it.icon || 'command')}<span class="lbl">${esc(it.label)}</span>${it.sub ? `<span class="sub">${esc(it.sub)}</span>` : ''}</button>`).join('') : `<div class="empty">No results for “${esc(q)}”</div>`}</div>
+  </div>`;
+}
+
+let searchTimer = 0;
+function searchInput(value) {
+  overlay.query = value;
+  overlay.hl = 0;
+  clearTimeout(searchTimer);
+  const q = value.trim();
+  if (!q) { overlay.results = null; renderSearchResults(); return; }
+  searchTimer = setTimeout(async () => {
+    try {
+      const results = await api('search', { query: q, limit: 30 });
+      if (overlay?.kind === 'search' && overlay.query.trim() === q) { overlay.results = results; renderSearchResults(); }
+    } catch { /* toast shown */ }
+  }, 110);
+  renderSearchResults();
+}
+function renderSearchResults() { renderOverlay(); }
+
+/* ---------- New work item ---------- */
+
+function newTask(laneId) {
+  const p = project();
+  if (!p) return openProjectSheet();
+  const lanes = lanesOf(p.id);
+  const lane = (laneId && I.lane.get(laneId)) || lanes.find((l) => l.status === 'todo') || lanes[0];
+  openOverlay('new-task', { draft: { lane_id: lane?.id, title: '', notes: '', priority: 'none', kind: 'task', due_date: '', module_id: view.module || '', label_ids: view.label ? [view.label] : [] } });
+}
+
+function newTaskHTML() {
+  const d = overlay.draft;
+  const p = project();
+  const lane = I.lane.get(d.lane_id);
+  const module = d.module_id && I.module.get(d.module_id);
+  const labels = d.label_ids.map((id) => I.label.get(id)).filter(Boolean);
+  return `<div class="sheet wide" role="dialog" aria-label="New work item">
+    <div class="sheet-head"><span style="display:flex;align-items:center;gap:6px;color:var(--text-2);font-weight:500">${glyph(p)}${esc(p.key)} ›</span><h2>New work item</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <input class="big-title" autofocus placeholder="Title" value="${esc(d.title)}" data-input="draft-title" data-keep="draft-title" enterkeyhint="done">
+      <textarea class="field" placeholder="Notes (Markdown)" data-input="draft-notes" data-keep="draft-notes" rows="4">${esc(d.notes)}</textarea>
+      <div class="chiprow">
+        <button class="btn small" data-act="draft-lane">${statusIcon(lane?.status)}${esc(lane?.name)}</button>
+        <button class="btn small" data-act="draft-priority">${prioIcon(d.priority)}${PRIORITY_NAME[d.priority]}</button>
+        <button class="btn small" data-act="draft-kind">${kindIcon(d.kind, 14)}${KIND_NAME[d.kind]}</button>
+        <label class="btn small">${ic('calendar', 's13')}<input type="date" value="${d.due_date}" data-change="draft-due" style="border:0;background:none;outline:none;max-width:130px" aria-label="Due date"></label>
+        <button class="btn small" data-act="draft-module">${ic('package', 's13')}${module ? esc(module.name) : 'Module'}</button>
+        <button class="btn small" data-act="draft-labels">${labels.length ? labels.map((l) => `<i class="dot" style="width:7px;height:7px;border-radius:50%;background:${tokenVar(l.color)}"></i>${esc(l.name)}`).join(' ') : `${ic('tag', 's13')}Labels`}</button>
+      </div>
+    </div>
+    <div class="sheet-foot"><span class="hint desktop-only">${MOD}Enter to create</span><span class="grow"></span>
+      <button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="create-task">Create</button></div>
+  </div>`;
+}
+
+async function createTask() {
+  const d = overlay.draft;
+  if (!d.title.trim()) { toast('Give it a title.', true); $('.big-title')?.focus(); return; }
+  const created = await api('create_task', { ...d, title: d.title.trim(), at_top: settings.newTaskPosition === 'top', due_date: d.due_date || null, module_id: d.module_id || null }).catch(() => null);
+  if (!created) return;
+  overlay = null;
+  $('#overlay').innerHTML = '';
+  toast(`Created ${I.project.get(created.project_id)?.key}-${created.number}`);
+  await load();
+}
+
+/* ---------- Project sheet (new or edit) ---------- */
+
+function suggestedKey(name) {
+  const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const raw = words.length === 0 ? '' : words.length === 1 ? words[0].slice(0, 3) : words.map((w) => w[0]).join('');
+  const key = raw.toUpperCase().slice(0, 5);
+  return /^[A-Z]/.test(key) ? key : 'PRJ';
+}
+
+function openProjectSheet(p) {
+  openOverlay('project', {
+    editing: p?.id || null,
+    draft: p ? { name: p.name, key: p.key, icon: p.icon, color: p.color } : { name: '', key: '', icon: 'folder.fill', color: TOKENS[I.active.length % 8], keyEdited: false },
+  });
+}
+
+function projectSheetHTML() {
+  const d = overlay.draft;
+  const icons = Object.keys(PROJECT_ICONS);
+  const emoji = d.icon && !/^[\x00-\x7F]/.test(d.icon);
+  const preview = { icon: d.icon, color: d.color };
+  return `<div class="sheet" role="dialog" aria-label="Project">
+    <div class="sheet-head">${glyph(preview, true)}<h2>${overlay.editing ? 'Project' : 'New project'}</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <div class="formrow"><label>Name</label><input class="field" autofocus placeholder="Personal Website" value="${esc(d.name)}" data-input="proj-name" data-keep="proj-name"></div>
+      <div class="formrow"><label>Key, for work item ids like ${esc((d.key || suggestedKey(d.name || 'Web')) + '-12')}</label><input class="field" maxlength="5" placeholder="${esc(suggestedKey(d.name || 'Web'))}" value="${esc(d.key)}" data-input="proj-key" data-keep="proj-key" autocapitalize="characters" style="text-transform:uppercase"></div>
+      <div class="formrow"><label>Color</label><div class="swatches">${TOKENS.map((t) => `<button class="swatch ${d.color === t ? 'on' : ''}" style="background:${tokenVar(t)}" data-act="proj-color" data-v="${t}" title="${t}"></button>`).join('')}</div></div>
+      <div class="formrow"><label>Icon</label>
+        <div class="icon-grid">${icons.map((sf) => `<button class="${d.icon === sf || (d.icon + '.fill') === sf ? 'on' : ''}" data-act="proj-icon" data-v="${sf}" title="${sf}"><i class="ic s17" style="--i:url(/icons/project/${PROJECT_ICONS[sf]}.svg)"></i></button>`).join('')}</div>
+        <div class="icon-grid" style="max-height:none">${EMOJI.map((e) => `<button class="${d.icon === e ? 'on' : ''}" data-act="proj-icon" data-v="${e}">${e}</button>`).join('')}</div>
+        <input class="field" placeholder="Or type any emoji" value="${emoji && !EMOJI.includes(d.icon) ? esc(d.icon) : ''}" data-input="proj-emoji" data-keep="proj-emoji" style="max-width:220px">
+      </div>
+    </div>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="save-project">${overlay.editing ? 'Save' : 'Create'}</button></div>
+  </div>`;
+}
+
+async function saveProject() {
+  const d = overlay.draft;
+  if (!d.name.trim()) { toast('Give the project a name.', true); return; }
+  const args = { name: d.name.trim(), key: d.key.trim().toUpperCase(), icon: d.icon, color: d.color };
+  const editing = overlay.editing;
+  const result = editing ? await api('update_project', { id: editing, ...args }).catch(() => null) : await api('create_project', args).catch(() => null);
+  if (!result) return;
+  overlay = null;
+  $('#overlay').innerHTML = '';
+  view.project = result.id;
+  if (!editing) { view.page = 'work'; view.task = null; }
+  saveView();
+  await load();
+}
+
+/* ---------- Theme editor ---------- */
+
+function openTheme() {
+  const p = project();
+  if (!p) return;
+  openOverlay('theme', { original: JSON.stringify([p.theme_colors, p.theme_mode, p.theme_intensity, p.theme_grain]) });
+}
+
+function themeHTML() {
+  const p = project();
+  const colors = p.theme_colors.length ? p.theme_colors : [TOKEN_HEX[p.color] || TOKEN_HEX.indigo];
+  const presets = [['#8B7CF6', '#D98CE0'], ['#FF9500', '#FF2D55'], ['#30B0C7', '#34C759'], ['#007AFF', '#5856D6', '#AF52DE'], ['#FFCC00', '#FF9500'], ['#8E8E93'], ['#1C1C1E', '#3A3A3C']];
+  return `<div class="sheet" role="dialog" aria-label="Theme">
+    <div class="sheet-head">${ic('palette')}<h2>${esc(p.name)} theme</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <div class="formrow"><label>Presets</label><div class="swatches">${presets.map((c, i) => `<button class="swatch" style="width:34px;height:34px;background:linear-gradient(135deg, ${c.join(',')}${c.length === 1 ? ',' + c[0] : ''})" data-act="theme-preset" data-i="${i}"></button>`).join('')}</div></div>
+      <div class="formrow"><label>Colors</label><div class="formline">
+        <div class="seg">${[1, 2, 3].map((n) => `<button class="${colors.length === n ? 'on' : ''}" data-act="theme-count" data-v="${n}">${n}</button>`).join('')}</div>
+        ${colors.map((c, i) => `<input type="color" value="${c.toLowerCase()}" data-input="theme-color" data-i="${i}" aria-label="Color ${i + 1}">`).join('')}
+      </div></div>
+      <div class="formrow"><label>Sidebar</label><div class="seg">${['auto', 'light', 'dark'].map((m) => `<button class="${p.theme_mode === m ? 'on' : ''}" data-act="theme-mode" data-v="${m}">${ic({ auto: 'contrast', light: 'sun', dark: 'moon' }[m], 's13')}${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div></div>
+      <div class="formrow"><label>Intensity</label><input type="range" min="0" max="100" value="${p.theme_intensity}" data-input="theme-intensity"></div>
+      <div class="formrow"><label>Grain</label><input type="range" min="0" max="100" value="${p.theme_grain}" data-input="theme-grain"></div>
+    </div>
+    <div class="sheet-foot"><span class="hint">Changes show as you make them and save when you close.</span><span class="grow"></span><button class="btn primary" data-act="close-overlay">Done</button></div>
+  </div>`;
+}
+
+function saveTheme() {
+  const p = project();
+  if (!p) return;
+  if (JSON.stringify([p.theme_colors, p.theme_mode, p.theme_intensity, p.theme_grain]) === overlay.original) return;
+  send('update_project', { id: p.id, theme_colors: p.theme_colors, theme_mode: p.theme_mode, theme_intensity: Number(p.theme_intensity), theme_grain: Number(p.theme_grain) });
+}
+
+/* ---------- Settings ---------- */
+
+function settingsHTML() {
+  const seg = (key, options) => `<div class="seg">${options.map(([v, label]) => `<button class="${settings[key] === v ? 'on' : ''}" data-act="set" data-k="${key}" data-v="${v}">${label}</button>`).join('')}</div>`;
+  const toggle = (key, label) => `<div class="formline"><span class="k">${label}</span><input type="checkbox" class="switch" ${settings[key] ? 'checked' : ''} data-change="toggle" data-k="${key}"></div>`;
+  return `<div class="sheet" role="dialog" aria-label="Settings">
+    <div class="sheet-head">${ic('settings')}<h2>Settings</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <div class="settings-title">Appearance</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">Appearance</span>${seg('appearance', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])}</div>
+        <div class="formline"><span class="k">Accent</span><div class="swatches">${Object.entries(ACCENTS).map(([k, c]) => `<button class="swatch ${settings.accent === k ? 'on' : ''}" style="background:${c};width:20px;height:20px" data-act="set" data-k="accent" data-v="${k}" title="${k}"></button>`).join('')}</div></div>
+        <div class="formline"><span class="k">Project colors tint</span>${seg('themeTint', [['all', 'All'], ['sidebar', 'Sidebar'], ['off', 'Off']])}</div>
+        <div class="formline"><span class="k">Cards</span>${seg('cardStyle', [['glass', 'Glass'], ['solid', 'Solid']])}</div>
+        ${toggle('pageFrame', 'Page frame')}
+      </div>
+      <div class="settings-title">Work items</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">Layout</span>${seg('workLayout', [['board', 'Board'], ['list', 'List']])}</div>
+        <div class="formline"><span class="k">Density</span>${seg('cardDensity', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}</div>
+        <div class="formline"><span class="k">New items go</span>${seg('newTaskPosition', [['top', 'On top'], ['bottom', 'At the bottom']])}</div>
+        ${toggle('showTaskID', 'Show id and type')}${toggle('showPriority', 'Show priority')}${toggle('showDueDate', 'Show due date')}${toggle('showLabels', 'Show labels')}${toggle('showModule', 'Show module')}
+        ${toggle('confirmDeletes', 'Ask before deleting')}
+      </div>
+      <div class="settings-title">Data</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">Everything, as JSON</span><button class="btn small" data-act="export">${ic('download', 's13')}Export</button></div>
+        <div class="formline"><span class="k">From an OpenBoard file</span><button class="btn small" data-act="import">${ic('upload', 's13')}Import</button></div>
+      </div>
+      <div class="settings-title">This device</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k" style="color:var(--text-2);font-size:12px">These settings are kept in this browser. Your work items live on the server and are the same everywhere.</span></div>
+        ${session.token_required ? `<div class="formline"><span class="k">Signed in with an access token</span><button class="btn small danger" data-act="logout">Sign out</button></div>` : ''}
+        <div class="formline"><span class="k" style="color:var(--text-3);font-size:11.5px">OpenBoard server ${esc(session.version || '')}</span></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------- Ask (a small form) ---------- */
+
+function ask(title, { value = '', placeholder = '', ok = 'Save', text = '', danger = false, input = true, multiline = false, optional = false } = {}) {
+  return new Promise((resolve) => openOverlay('ask', { title, value, placeholder, ok, text, danger, input, multiline, optional, resolve }));
+}
+function askHTML() {
+  const a = overlay;
+  return `<div class="sheet" style="max-width:420px" role="dialog" aria-label="${esc(a.title)}">
+    <div class="sheet-head"><h2>${esc(a.title)}</h2></div>
+    <div class="sheet-body">${a.text ? `<p style="margin:0;color:var(--text-2)">${esc(a.text)}</p>` : ''}
+      ${a.input ? (a.multiline ? `<textarea class="field" autofocus placeholder="${esc(a.placeholder)}" data-input="ask" data-keep="ask">${esc(a.value)}</textarea>` : `<input class="field" autofocus placeholder="${esc(a.placeholder)}" value="${esc(a.value)}" data-input="ask" data-keep="ask" enterkeyhint="done">`) : ''}</div>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn ${a.danger ? 'danger' : 'primary'}" data-act="ask-ok" ${a.input ? '' : 'autofocus'}>${esc(a.ok)}</button></div>
+  </div>`;
+}
+function askOK() {
+  const a = overlay;
+  if (!a) return;
+  const value = a.input ? a.value.trim() : true;
+  if (a.input && !value && !a.optional) return;
+  overlay = null;
+  $('#overlay').innerHTML = '';
+  a.resolve(value);
+  render();
+}
+const confirmDelete = (title, text, ok = 'Delete') => (settings.confirmDeletes ? ask(title, { text, ok, danger: true, input: false }) : Promise.resolve(true));
+
+/* ---------- All projects ---------- */
+
+function projectsHTML() {
+  const all = [...D.projects].sort((a, b) => (a.archived - b.archived) || byOrder(a, b));
+  return `<div class="sheet" role="dialog" aria-label="Projects">
+    <div class="sheet-head">${ic('layers')}<h2>Projects</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body" style="gap:2px">${all.map((p, i) => `<div class="lrow" style="${p.archived ? 'opacity:.55' : ''}">${glyph(p)}<span class="name">${esc(p.name)} <span style="color:var(--text-3);font-weight:400">${esc(p.key)}</span></span>
+      <span class="n">${p.archived ? 'Archived' : `${tasksOf(p.id).filter((t) => t.status !== 'done').length} open`}</span>
+      ${p.archived ? `<button class="btn small" data-act="unarchive-project" data-id="${p.id}">Restore</button>` : `<button class="btn small" data-act="space" data-id="${p.id}">Open</button>`}
+      <button class="btn bare round small" data-act="manage-menu" data-id="${p.id}" data-i="${i}">${ic('ellipsis', 's13')}</button></div>`).join('')}</div>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-act="new-project">${ic('plus', 's13')}New project</button></div>
+  </div>`;
+}
+
+/* ================= Actions ================= */
+
+function go(page) {
+  view.page = page;
+  if (page !== 'work') { view.module = null; view.label = null; }
+  view.drawer = false;
+  if (page === 'archive') { archived = null; api('archived_tasks', { project_id: view.project }).then((a) => { archived = a; render(); }).catch(() => {}); }
+  saveView();
+  render();
+  $('#page .content')?.scrollTo?.(0, 0);
+}
+function openSpace(id) {
+  if (view.project !== id) { view.task = null; view.module = null; view.label = null; view.priorities = []; view.kinds = []; }
+  view.project = id;
+  if (view.page === 'home') view.page = 'work';
+  closeOverlayQuiet();
+  go(view.page);
+}
+function closeOverlayQuiet() { if (overlay) { if (overlay.kind === 'theme') saveTheme(); overlay = null; $('#overlay').innerHTML = ''; } closeMenu(); }
+function openTask(id) {
+  const t = I.task.get(id);
+  if (!t) return;
+  closeOverlayQuiet();
+  if (t.project_id !== view.project) { view.project = t.project_id; view.module = null; view.label = null; if (view.page === 'home') view.page = 'work'; }
+  if (view.task !== id) editingNotes = false;
+  view.task = id;
+  view.drawer = false;
+  if (view.panelTab === 'history') loadHistory(id);
+  saveView();
+  render();
+  if (!phone()) $(`.card[data-task="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+}
+function closePanel() { saveOpenFields(); view.task = null; editingNotes = false; render(); }
+function filterModule(id) { view.page = 'work'; view.module = view.module === id && view.page === 'work' ? null : id; view.label = null; view.drawer = false; saveView(); render(); }
+function filterLabel(id) { view.page = 'work'; view.label = id; view.module = null; view.drawer = false; saveView(); render(); }
+
+// Local changes show at once; the server's answer (and its live event) brings the saved state.
+function updateTask(id, changes) {
+  const t = I.task.get(id);
+  if (!t) return;
+  Object.assign(t, changes);
+  histories.delete(id);
+  render();
+  return send('update_task', { id, ...changes }).then(() => { if (view.task === id && view.panelTab === 'history') loadHistory(id); });
+}
+
+function moveTaskLocally(id, laneId, index) {
+  const t = I.task.get(id);
+  const lane = I.lane.get(laneId);
+  if (!t || !lane) return;
+  const from = I.byLane.get(t.lane_id) || [];
+  from.splice(from.indexOf(t), 1);
+  from.forEach((x, i) => { x.sort_order = i; });
+  const to = I.byLane.get(laneId) || [];
+  I.byLane.set(laneId, to);
+  to.splice(Math.min(index, to.length), 0, t);
+  to.forEach((x, i) => { x.sort_order = i; });
+  t.lane_id = laneId;
+  t.status = lane.status;
+  t.completed_at = lane.status === 'done' ? t.completed_at || Date.now() : null;
+}
+function moveTask(id, laneId, index) {
+  moveTaskLocally(id, laneId, index);
+  histories.delete(id);
+  render();
+  send('move_task', { id, lane_id: laneId, index });
+}
+function moveSelected(step) {
+  const t = view.task && I.task.get(view.task);
+  if (!t) return;
+  const lanes = lanesOf(t.project_id);
+  const i = lanes.findIndex((l) => l.id === t.lane_id) + step;
+  if (i < 0 || i >= lanes.length) return;
+  moveTask(t.id, lanes[i].id, 0);
+  toast(`Moved to ${lanes[i].name}`);
+}
+function markDone(id) {
+  const t = I.task.get(id);
+  if (!t) return;
+  const done = lanesOf(t.project_id).find((l) => l.status === 'done');
+  if (done && t.lane_id !== done.id) { moveTask(t.id, done.id, 0); toast(`${ref(t)} done`); }
+}
+
+let titleTimer = 0, notesTimer = 0;
+function saveTitle() {
+  clearTimeout(titleTimer);
+  const el = $('#panel .title-input');
+  const t = view.task && I.task.get(view.task);
+  if (!el || !t) return;
+  const title = el.value.replace(/\n/g, ' ').trim();
+  if (title && title !== t.title) updateTask(t.id, { title });
+}
+function saveNotes() {
+  clearTimeout(notesTimer);
+  const el = $('#panel .notes-edit');
+  const t = view.task && I.task.get(view.task);
+  if (!el || !t) return;
+  if (el.value !== t.notes) { t.notes = el.value; send('update_task', { id: t.id, notes: el.value }); histories.delete(t.id); }
+}
+function saveOpenFields() { saveTitle(); saveNotes(); }
+
+async function exportData(p) {
+  try {
+    const response = await fetch(p ? `/api/export?project=${encodeURIComponent(p.id)}` : '/api/export');
+    if (!response.ok) throw new Error();
+    const blob = await response.blob();
+    const name = p ? `OpenBoard ${p.name}.json` : `OpenBoard ${today()}.json`;
+    const file = new File([blob], name, { type: 'application/json' });
+    // Phones save through the share sheet ("Save to Files").
+    if (phone() && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch { toast('Export didn’t work.', true); }
+}
+function importData() {
+  closeOverlayQuiet();
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    const json = await file.text();
+    const anchor = { x: innerWidth / 2 - 120, y: innerHeight / 3 };
+    openMenu(anchor, [
+      { head: `Import ${file.name}` },
+      { label: 'Merge into my data', icon: 'layers', act: () => runImport(json, false) },
+      { label: 'Replace all my data', icon: 'trash-2', danger: true, act: async () => { if (await ask('Replace everything?', { text: 'This deletes every project and work item on the server, on all your devices, and loads the file instead.', ok: 'Replace', danger: true, input: false })) runImport(json, true); } },
+    ]);
+  };
+  input.click();
+}
+async function runImport(json, replace) {
+  const summary = await api('import', { json, replace }).catch(() => null);
+  if (summary) { toast(`Imported ${summary.projects} projects, ${summary.tasks} work items`); load(); }
+}
+
+function projectMenu(anchor, p = project()) {
+  if (!p) return;
+  openMenu(anchor, [
+    { label: 'Edit theme…', icon: 'palette', act: () => { view.project = p.id; openTheme(); } },
+    { label: 'Name, key, and icon…', icon: 'pencil', act: () => openProjectSheet(p) },
+    { label: 'New lane…', icon: 'columns-3', act: () => newLane(p) },
+    '-',
+    { label: 'Export project', icon: 'download', act: () => exportData(p) },
+    { label: 'Archive project', icon: 'archive', act: () => archiveProject(p) },
+    { label: 'Delete project…', icon: 'trash-2', danger: true, act: () => deleteProject(p) },
+    '-',
+    { label: 'All projects', icon: 'layers', act: () => openOverlay('projects') },
+  ]);
+}
+async function archiveProject(p) {
+  await api('set_project_archived', { id: p.id, archived: true }).catch(() => null);
+  toast(`Archived ${p.name}`);
+  if (view.project === p.id) { view.project = null; view.task = null; }
+  load();
+}
+async function deleteProject(p) {
+  if (!(await ask(`Delete ${p.name}?`, { text: `This deletes the project and its ${tasksOf(p.id).length} work items for good, on every device. Archive it instead to keep it.`, ok: 'Delete', danger: true, input: false }))) return;
+  await api('delete_project', { id: p.id }).catch(() => null);
+  if (view.project === p.id) { view.project = null; view.task = null; }
+  load();
+}
+function newLane(p = project()) {
+  openMenu({ x: innerWidth / 2 - 100, y: innerHeight / 3 }, [{ head: 'New lane of type' }, ...['todo', 'doing', 'done'].map((s) => ({
+    label: STATUS_NAME[s], html: statusIcon(s), act: async () => {
+      const name = await ask('New lane', { placeholder: STATUS_NAME[s], ok: 'Add' });
+      if (name) { await api('create_lane', { project_id: p.id, name, status: s }).catch(() => null); load(); }
+    },
+  }))]);
+}
+function laneMenu(anchor, id) {
+  const lane = I.lane.get(id);
+  if (!lane) return;
+  const lanes = lanesOf(lane.project_id);
+  const i = lanes.indexOf(lane);
+  const others = lanes.filter((l) => l.id !== id);
+  openMenu(anchor, [
+    { label: 'New work item', icon: 'plus', act: () => newTask(id) },
+    { label: 'Rename…', icon: 'pencil', act: async () => { const name = await ask('Rename lane', { value: lane.name }); if (name) { await api('rename_lane', { id, name }).catch(() => null); load(); } } },
+    lane.status !== 'backlog' && i > 1 && { label: 'Move left', icon: 'chevron-left', act: () => { send('move_lane', { id, index: i - 1 }); } },
+    lane.status !== 'backlog' && i < lanes.length - 1 && { label: 'Move right', icon: 'chevron-right', act: () => { send('move_lane', { id, index: i + 1 }); } },
+    lane.status !== 'backlog' && '-',
+    lane.status !== 'backlog' && { label: 'Delete lane…', icon: 'trash-2', danger: true, act: () => {
+      const count = (I.byLane.get(id) || []).length;
+      if (!count) { confirmDelete(`Delete ${lane.name}?`, 'The lane is empty.').then((ok) => ok && send('delete_lane', { id, move_to: '' }).then(load)); return; }
+      openMenu(anchor, [{ head: `Move its ${count} work items to` }, ...others.map((o) => ({ label: o.name, html: statusIcon(o.status), act: () => send('delete_lane', { id, move_to: o.id }).then(load) }))]);
+    } },
+  ].filter(Boolean));
+}
+function taskMenu(anchor, t) {
+  const pinned = (I.pins.get(t.project_id) || []).some((p) => p.kind === 'task' && p.item_id === t.id);
+  openMenu(anchor, [
+    { label: pinned ? 'Unpin' : 'Pin to sidebar', icon: pinned ? 'pin-off' : 'pin', act: () => send(pinned ? 'unpin' : 'pin', { kind: 'task', item_id: t.id }) },
+    { label: 'Copy id', icon: 'copy', sub: ref(t), act: () => navigator.clipboard?.writeText(ref(t)).then(() => toast(`Copied ${ref(t)}`)) },
+    t.status !== 'done' && { label: 'Mark done', icon: 'circle-check-big', sub: `${MOD}Enter`, act: () => markDone(t.id) },
+    '-',
+    { label: 'Archive', icon: 'archive', act: async () => { await api('archive_task', { id: t.id }).catch(() => null); toast(`Archived ${ref(t)}`); view.task = null; load(); } },
+    { label: 'Delete…', icon: 'trash-2', danger: true, act: async () => {
+      if (!(await confirmDelete(`Delete ${ref(t)}?`, 'It goes for good, with its history. Archive keeps it.'))) return;
+      await api('delete_task', { id: t.id }).catch(() => null); view.task = null; load();
+    } },
+  ].filter(Boolean));
+}
+function pickLabels(anchor, pid, selected, apply) {
+  const labels = labelsOf(pid);
+  const items = () => [
+    ...labels.map((l) => ({ label: l.name, html: `<i class="dot" style="width:9px;height:9px;border-radius:50%;background:${tokenVar(l.color)};margin:0 3px"></i>`, checked: selected.includes(l.id), act: () => {
+      const i = selected.indexOf(l.id);
+      if (i >= 0) selected.splice(i, 1); else selected.push(l.id);
+      apply([...selected]);
+      openMenu(anchor, items(), { keepOpen: true });
+    } })),
+    labels.length ? '-' : { head: 'No labels yet' },
+    { label: 'New label…', icon: 'plus', act: () => newLabel(pid) },
+  ];
+  openMenu(anchor, items(), { keepOpen: true });
+}
+async function newLabel(pid = view.project) {
+  const name = await ask('New label', { placeholder: 'Design', ok: 'Next' });
+  if (!name) return;
+  openMenu({ x: innerWidth / 2 - 100, y: innerHeight / 3 }, [{ head: `Color for ${name}` }, ...TOKENS.map((t) => ({ label: t[0].toUpperCase() + t.slice(1), html: `<i class="dot" style="width:10px;height:10px;border-radius:50%;background:${tokenVar(t)};margin:0 2px"></i>`, act: async () => { await api('create_label', { project_id: pid, name, color: t }).catch(() => null); load(); } }))]);
+}
+async function newModule(pid = view.project) {
+  const name = await ask('New module', { placeholder: 'Launch', ok: 'Next' });
+  if (!name) return;
+  const description = await ask(`Describe ${name}`, { placeholder: 'Optional', ok: 'Create', multiline: true, optional: true });
+  if (description === null) return;
+  await api('create_module', { project_id: pid, name, description }).catch(() => null);
+  load();
+}
+
+/* ---------- Click handlers ---------- */
+
+const A = {
+  go: (el) => go(el.dataset.page),
+  space: (el) => openSpace(el.dataset.id),
+  task: (el) => openTask(el.dataset.id),
+  search: () => openOverlay('search', { query: '', results: null }),
+  'toggle-sidebar': () => setSetting('sidebarVisible', !settings.sidebarVisible),
+  'open-drawer': () => { view.drawer = true; render(); },
+  'close-drawer': () => { view.drawer = false; render(); },
+  'switch-project': (el) => openMenu(el, [
+    choice('Home', view.page === 'home', () => go('home'), { icon: 'house' }), '-',
+    ...I.active.map((p) => choice(p.name, p.id === view.project && view.page !== 'home', () => openSpace(p.id), { html: glyph(p), sub: p.key })),
+    '-', { label: 'New project', icon: 'plus', act: () => openProjectSheet() },
+  ]),
+  projects: () => openOverlay('projects'),
+  'new-project': () => openProjectSheet(),
+  'project-menu': (el) => projectMenu(el),
+  fold: (el, e) => {
+    if (e.target.closest('.add')) return;
+    settings.folded = { ...settings.folded, [el.dataset.id]: !settings.folded[el.dataset.id] };
+    saveSettings(); render();
+  },
+  'new-module': (el, e) => { e.stopPropagation(); newModule(); },
+  'new-label': (el, e) => { e.stopPropagation(); newLabel(); },
+  'filter-module': (el) => filterModule(el.dataset.id),
+  'filter-label': (el) => filterLabel(el.dataset.id),
+  unfilter: (el) => {
+    const k = el.dataset.k;
+    if (k === 'all') { view.module = view.label = null; view.priorities = []; view.kinds = []; }
+    else if (k === 'module') view.module = null;
+    else if (k === 'label') view.label = null;
+    else if (k.startsWith('priority:')) view.priorities = view.priorities.filter((v) => v !== k.slice(9));
+    else if (k.startsWith('kind:')) view.kinds = view.kinds.filter((v) => v !== k.slice(5));
+    saveView(); render();
+  },
+  'filter-menu': (el) => {
+    const p = project();
+    const toggleIn = (list, v) => { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); else list.push(v); render(); A['filter-menu'](el); };
+    openMenu(el, [
+      { head: 'Priority' }, ...PRIORITIES.slice().reverse().map((v) => choice(PRIORITY_NAME[v], view.priorities.includes(v), () => toggleIn(view.priorities, v), { html: prioIcon(v) })),
+      { head: 'Type' }, ...KINDS.map((v) => choice(KIND_NAME[v], view.kinds.includes(v), () => toggleIn(view.kinds, v), { html: kindIcon(v) })),
+      modulesOf(p.id).length && { head: 'Module' }, ...modulesOf(p.id).map((m) => choice(m.name, view.module === m.id, () => { view.module = view.module === m.id ? null : m.id; render(); A['filter-menu'](el); }, { icon: 'package' })),
+      labelsOf(p.id).length && { head: 'Label' }, ...labelsOf(p.id).map((l) => choice(l.name, view.label === l.id, () => { view.label = view.label === l.id ? null : l.id; render(); A['filter-menu'](el); }, { html: `<i class="dot" style="width:9px;height:9px;border-radius:50%;background:${tokenVar(l.color)};margin:0 3px"></i>` })),
+      filtering() && '-', filtering() && { label: 'Clear filters', icon: 'x', act: () => A.unfilter({ dataset: { k: 'all' } }) },
+    ].filter(Boolean), { keepOpen: true });
+  },
+  'display-menu': (el) => {
+    const flip = (k) => { settings[k] = !settings[k]; saveSettings(); applySettings(); render(); A['display-menu'](el); };
+    openMenu(el, [
+      { head: 'Layout' },
+      choice('Board', settings.workLayout === 'board', () => { setSetting('workLayout', 'board'); A['display-menu'](el); }, { icon: 'columns-3' }),
+      choice('List', settings.workLayout === 'list', () => { setSetting('workLayout', 'list'); A['display-menu'](el); }, { icon: 'list' }),
+      { head: 'Density' },
+      choice('Comfortable', settings.cardDensity !== 'compact', () => { setSetting('cardDensity', 'comfortable'); A['display-menu'](el); }),
+      choice('Compact', settings.cardDensity === 'compact', () => { setSetting('cardDensity', 'compact'); A['display-menu'](el); }),
+      { head: 'Show' },
+      choice('Id and type', settings.showTaskID, () => flip('showTaskID')),
+      choice('Priority', settings.showPriority, () => flip('showPriority')),
+      choice('Due date', settings.showDueDate, () => flip('showDueDate')),
+      choice('Labels', settings.showLabels, () => flip('showLabels')),
+      choice('Module', settings.showModule, () => flip('showModule')),
+    ], { keepOpen: true });
+  },
+  layout: (el) => setSetting('workLayout', el.dataset.v),
+  'lane-tab': (el) => {
+    const board = $('.board');
+    const lane = $$('.lane', board)[Number(el.dataset.i)];
+    if (board && lane) board.scrollTo({ left: lane.offsetLeft - (board.clientWidth - lane.offsetWidth) / 2, behavior: 'smooth' });
+  },
+  'lane-menu': (el) => laneMenu(el, el.dataset.id),
+  'new-lane': () => newLane(),
+  'new-task': (el) => newTask(el.dataset.lane),
+  'module-menu': (el) => {
+    const m = I.module.get(el.dataset.id);
+    const pinned = (I.pins.get(m.project_id) || []).some((p) => p.kind === 'module' && p.item_id === m.id);
+    openMenu(el, [
+      { label: 'Rename…', icon: 'pencil', act: async () => { const name = await ask('Rename module', { value: m.name }); if (name) send('update_module', { id: m.id, name }); } },
+      { label: 'Description…', icon: 'text-align-start', act: async () => { const d = await ask('Description', { value: m.description, multiline: true, placeholder: 'What this module is for', optional: true }); if (d !== null) send('update_module', { id: m.id, description: d }); } },
+      { label: pinned ? 'Unpin' : 'Pin to sidebar', icon: pinned ? 'pin-off' : 'pin', act: () => send(pinned ? 'unpin' : 'pin', { kind: 'module', item_id: m.id }) },
+      '-',
+      { label: 'Delete module…', icon: 'trash-2', danger: true, act: async () => { if (await confirmDelete(`Delete ${m.name}?`, 'Its work items stay, without a module.')) { if (view.module === m.id) view.module = null; send('delete_module', { id: m.id }); } } },
+    ]);
+  },
+  'label-menu': (el) => {
+    const l = I.label.get(el.dataset.id);
+    openMenu(el, [
+      { label: 'Rename…', icon: 'pencil', act: async () => { const name = await ask('Rename label', { value: l.name }); if (name) send('update_label', { id: l.id, name }); } },
+      { label: 'Color', icon: 'palette', act: () => openMenu(el, TOKENS.map((t) => choice(t[0].toUpperCase() + t.slice(1), l.color === t, () => send('update_label', { id: l.id, color: t }), { html: `<i class="dot" style="width:10px;height:10px;border-radius:50%;background:${tokenVar(t)};margin:0 2px"></i>` }))) },
+      '-',
+      { label: 'Delete label…', icon: 'trash-2', danger: true, act: async () => { if (await confirmDelete(`Delete ${l.name}?`, 'It comes off every work item that has it.')) { if (view.label === l.id) view.label = null; send('delete_label', { id: l.id }); } } },
+    ]);
+  },
+  restore: async (el) => { await api('restore_task', { id: el.dataset.id }).catch(() => null); toast('Restored'); go('archive'); load(); },
+  'delete-archived': async (el) => {
+    if (!(await confirmDelete('Delete for good?', 'This work item and its history go for good.'))) return;
+    await api('delete_task', { id: el.dataset.id }).catch(() => null); go('archive');
+  },
+
+  // Panel
+  'close-panel': () => closePanel(),
+  'task-menu': (el) => taskMenu(el, I.task.get(view.task)),
+  'panel-tab': (el) => { saveOpenFields(); view.panelTab = el.dataset.v; if (view.panelTab === 'history') loadHistory(view.task); renderPanel(); },
+  'edit-notes': (el, e) => {
+    if (e.target.closest('a, input')) return;
+    editingNotes = true; renderPanel();
+    const ta = $('#panel .notes-edit'); ta?.focus(); ta?.setSelectionRange(ta.value.length, ta.value.length);
+  },
+  check: (el) => {
+    const t = I.task.get(view.task);
+    const lines = t.notes.split('\n');
+    const i = Number(el.dataset.line);
+    lines[i] = lines[i].replace(/\[( |x|X)\]/, (_, c) => (c === ' ' ? '[x]' : '[ ]'));
+    updateTask(t.id, { notes: lines.join('\n') });
+  },
+  'pick-lane': (el) => {
+    const t = I.task.get(view.task);
+    openMenu(el, lanesOf(t.project_id).map((l) => choice(l.name, l.id === t.lane_id, () => { if (l.id !== t.lane_id) moveTask(t.id, l.id, 0); }, { html: statusIcon(l.status) })));
+  },
+  'pick-priority': (el) => {
+    const t = I.task.get(view.task);
+    openMenu(el, PRIORITIES.slice().reverse().map((p) => choice(PRIORITY_NAME[p], t.priority === p, () => updateTask(t.id, { priority: p }), { html: prioIcon(p) })));
+  },
+  'pick-kind': (el) => {
+    const t = I.task.get(view.task);
+    openMenu(el, KINDS.map((k) => choice(KIND_NAME[k], t.kind === k, () => updateTask(t.id, { kind: k }), { html: kindIcon(k) })));
+  },
+  'pick-module': (el) => {
+    const t = I.task.get(view.task);
+    openMenu(el, [choice('No module', !t.module_id, () => updateTask(t.id, { module_id: null }), { icon: 'ban' }), ...modulesOf(t.project_id).map((m) => choice(m.name, t.module_id === m.id, () => updateTask(t.id, { module_id: m.id }), { icon: 'package' })), '-', { label: 'New module…', icon: 'plus', act: () => newModule(t.project_id) }]);
+  },
+  'pick-labels': (el) => {
+    const t = I.task.get(view.task);
+    pickLabels(el, t.project_id, [...t.label_ids], (ids) => updateTask(t.id, { label_ids: ids }));
+  },
+
+  // Menus and sheets
+  'menu-item': (el) => {
+    const item = menuItems[Number(el.dataset.i)];
+    if (!item) return;
+    const keep = $('#menu').dataset.keep === '1' && item.checked !== undefined;
+    if (!keep) closeMenu();
+    item.act?.();
+  },
+  'close-menu': () => closeMenu(),
+  scrim: (el, e) => { if (e.target === el) closeOverlay(); },
+  'close-overlay': () => closeOverlay(),
+  'search-pick': (el) => { const it = overlay.items[Number(el.dataset.i)]; closeOverlayQuiet(); it?.run(); render(); },
+  'create-task': () => createTask(),
+  'draft-lane': (el) => openMenu(el, lanesOf(view.project).map((l) => choice(l.name, overlay.draft.lane_id === l.id, () => { overlay.draft.lane_id = l.id; renderOverlay(); }, { html: statusIcon(l.status) }))),
+  'draft-priority': (el) => openMenu(el, PRIORITIES.slice().reverse().map((p) => choice(PRIORITY_NAME[p], overlay.draft.priority === p, () => { overlay.draft.priority = p; renderOverlay(); }, { html: prioIcon(p) }))),
+  'draft-kind': (el) => openMenu(el, KINDS.map((k) => choice(KIND_NAME[k], overlay.draft.kind === k, () => { overlay.draft.kind = k; renderOverlay(); }, { html: kindIcon(k) }))),
+  'draft-module': (el) => openMenu(el, [choice('No module', !overlay.draft.module_id, () => { overlay.draft.module_id = ''; renderOverlay(); }, { icon: 'ban' }), ...modulesOf(view.project).map((m) => choice(m.name, overlay.draft.module_id === m.id, () => { overlay.draft.module_id = m.id; renderOverlay(); }, { icon: 'package' }))]),
+  'draft-labels': (el) => pickLabels(el, view.project, overlay.draft.label_ids, (ids) => { overlay.draft.label_ids = ids; renderOverlay(); }),
+  'proj-color': (el) => { overlay.draft.color = el.dataset.v; renderOverlay(); },
+  'proj-icon': (el) => { overlay.draft.icon = el.dataset.v; renderOverlay(); },
+  'save-project': () => saveProject(),
+  'theme-count': (el) => {
+    const p = project();
+    const n = Number(el.dataset.v);
+    let colors = p.theme_colors.length ? [...p.theme_colors] : [TOKEN_HEX[p.color] || TOKEN_HEX.indigo];
+    while (colors.length < n) colors.push(mix(colors[colors.length - 1], '#FFFFFF', 0.35));
+    p.theme_colors = colors.slice(0, n);
+    applyTheme(p); renderOverlay();
+  },
+  'theme-preset': (el) => {
+    const presets = [['#8B7CF6', '#D98CE0'], ['#FF9500', '#FF2D55'], ['#30B0C7', '#34C759'], ['#007AFF', '#5856D6', '#AF52DE'], ['#FFCC00', '#FF9500'], ['#8E8E93'], ['#1C1C1E', '#3A3A3C']];
+    const p = project();
+    p.theme_colors = presets[Number(el.dataset.i)];
+    applyTheme(p); renderOverlay();
+  },
+  'theme-mode': (el) => { const p = project(); p.theme_mode = el.dataset.v; applyTheme(p); render(); },
+  set: (el) => setSetting(el.dataset.k, el.dataset.v),
+  export: () => exportData(),
+  import: () => importData(),
+  logout: async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); },
+  'ask-ok': () => askOK(),
+  'unarchive-project': async (el) => { await api('set_project_archived', { id: el.dataset.id, archived: false }).catch(() => null); load(); },
+  'manage-menu': (el) => {
+    const p = I.project.get(el.dataset.id);
+    const active = I.active;
+    const i = active.indexOf(p);
+    openMenu(el, [
+      !p.archived && i > 0 && { label: 'Move up', icon: 'chevron-left', act: () => send('move_project', { id: p.id, index: i - 1 }) },
+      !p.archived && i < active.length - 1 && { label: 'Move down', icon: 'chevron-right', act: () => send('move_project', { id: p.id, index: i + 1 }) },
+      { label: 'Name, key, and icon…', icon: 'pencil', act: () => openProjectSheet(p) },
+      p.archived ? { label: 'Restore', icon: 'archive-restore', act: () => send('set_project_archived', { id: p.id, archived: false }) } : { label: 'Archive', icon: 'archive', act: () => archiveProject(p) },
+      '-',
+      { label: 'Delete…', icon: 'trash-2', danger: true, act: () => deleteProject(p) },
+    ].filter(Boolean));
+  },
+};
+
+let suppressClick = false;
+document.addEventListener('click', (e) => {
+  if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = A[el.dataset.act];
+  if (!fn) return;
+  if (el.tagName === 'BUTTON' || el.tagName === 'A') e.preventDefault();
+  fn(el, e);
+}, true);
+
+/* ---------- Typing and changing fields ---------- */
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  const kind = el.dataset.input;
+  if (!kind) return;
+  const v = el.value;
+  switch (kind) {
+    case 'title': autosize(el); clearTimeout(titleTimer); titleTimer = setTimeout(saveTitle, 2000); break;
+    case 'notes': autosize(el); clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 2000); break;
+    case 'search': searchInput(v); break;
+    case 'draft-title': overlay.draft.title = v; break;
+    case 'draft-notes': overlay.draft.notes = v; break;
+    case 'ask': overlay.value = v; break;
+    case 'proj-name': overlay.draft.name = v; break;
+    case 'proj-key': overlay.draft.key = v.toUpperCase(); break;
+    case 'proj-emoji': if (v.trim()) { overlay.draft.icon = [...v.trim()].slice(0, 2).join(''); const g = $('#overlay .sheet-head .glyph'); if (g) g.outerHTML = glyph(overlay.draft, true); } break;
+    case 'theme-color': { const p = project(); const colors = p.theme_colors.length ? [...p.theme_colors] : [TOKEN_HEX[p.color] || TOKEN_HEX.indigo]; colors[Number(el.dataset.i)] = v.toUpperCase(); p.theme_colors = colors; applyTheme(p); break; }
+    case 'theme-intensity': { const p = project(); p.theme_intensity = Number(v); applyTheme(p); break; }
+    case 'theme-grain': { const p = project(); p.theme_grain = Number(v); applyTheme(p); break; }
+  }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  switch (el.dataset.change) {
+    case 'due': updateTask(view.task, { due_date: el.value || null }); break;
+    case 'draft-due': overlay.draft.due_date = el.value; break;
+    case 'toggle': setSetting(el.dataset.k, el.checked); break;
+  }
+});
+document.addEventListener('focusout', (e) => {
+  const kind = e.target.dataset?.input;
+  if (kind === 'title') saveTitle();
+  if (kind === 'notes') {
+    saveNotes();
+    // Leaving the notes shows them formatted, unless focus moved to a menu for the same task.
+    setTimeout(() => { if (!$('#panel').contains(document.activeElement)) { editingNotes = false; renderPanel(); } }, 120);
+  }
+});
+
+/* ---------- Keyboard ---------- */
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  const t = e.target;
+  const inField = typing(t);
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay?.kind === 'search' ? closeOverlay() : A.search(); return; }
+  if (e.key === 'Escape') {
+    if ($('#menu').innerHTML) return closeMenu();
+    if (overlay) return closeOverlay();
+    if (inField) return t.blur();
+    if (view.drawer) { view.drawer = false; return render(); }
+    if (view.task) return closePanel();
+    return;
+  }
+  if (overlay?.kind === 'search' && ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
+    e.preventDefault();
+    const n = overlay.items.length;
+    if (e.key === 'Enter') { const it = overlay.items[overlay.hl || 0]; closeOverlayQuiet(); it?.run(); render(); return; }
+    overlay.hl = ((overlay.hl || 0) + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    renderSearchResults();
+    $('#overlay .mi.hl')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (overlay?.kind === 'new-task' && e.key === 'Enter' && (mod || t.dataset.input === 'draft-title')) { e.preventDefault(); return createTask(); }
+  if (overlay?.kind === 'ask' && e.key === 'Enter' && !(overlay.multiline && !mod)) { e.preventDefault(); return askOK(); }
+  if (overlay?.kind === 'project' && e.key === 'Enter' && t.tagName === 'INPUT') { e.preventDefault(); return saveProject(); }
+  if (t.dataset?.input === 'title' && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
+  if (mod && e.key === 'Enter' && view.task) { e.preventDefault(); return markDone(view.task); }
+  if (mod && e.key === '\\') { e.preventDefault(); return A['toggle-sidebar'](); }
+  if (mod && e.key === ',') { e.preventDefault(); return openOverlay('settings'); }
+  if (inField || overlay || mod) return;
+  if (e.altKey && /^Digit\d$/.test(e.code)) {
+    e.preventDefault();
+    const n = Number(e.code.slice(5));
+    if (n === 0) return go('home');
+    if (I.active[n - 1]) return openSpace(I.active[n - 1].id);
+    return;
+  }
+  if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    const i = I.active.findIndex((p) => p.id === view.project) + (e.key === 'ArrowRight' ? 1 : -1);
+    if (I.active[i]) openSpace(I.active[i].id);
+    return;
+  }
+  if (e.altKey) return;
+  if (e.key === '/' ) { e.preventDefault(); return A.search(); }
+  if (e.key === 'n' || e.key === 'c') { e.preventDefault(); return newTask(); }
+  if (e.key === ']') return moveSelected(1);
+  if (e.key === '[') return moveSelected(-1);
+});
+
+/* ================= Dragging cards ================= */
+
+// A plain pointer drag, so it works the same with a mouse and on a phone: with a mouse it starts when
+// the card moves a few pixels, on a touch screen after holding the card for a moment (a quick swipe
+// still scrolls). The lane under the finger opens a gap where the card will land.
+let press = null, drag = null;
+
+document.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.card[data-task]');
+  if (!card || e.button > 0 || e.target.closest('button, input, textarea, a')) return;
+  press = { card, id: card.dataset.task, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', timer: 0 };
+  if (press.touch) {
+    const p = press;
+    p.timer = setTimeout(() => { if (press === p) startDrag(p.x, p.y); }, 350);
+  }
+});
+document.addEventListener('pointermove', (e) => {
+  if (drag) { e.preventDefault(); moveDrag(e.clientX, e.clientY); return; }
+  if (!press) return;
+  const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+  if (press.touch) { if (dist > 10) { clearTimeout(press.timer); press = null; } else { press.x = e.clientX; press.y = e.clientY; } }
+  else if (dist > 5) startDrag(e.clientX, e.clientY);
+}, { passive: false });
+document.addEventListener('pointerup', (e) => {
+  if (press) clearTimeout(press.timer);
+  press = null;
+  if (drag) endDrag(e.clientX, e.clientY);
+});
+document.addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; if (drag) cancelDrag(); });
+// While dragging on a phone, the page must not scroll under the finger.
+document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.card') && (drag || press?.touch)) e.preventDefault(); });
+
+function startDrag(x, y) {
+  const { card, id } = press;
+  const rect = card.getBoundingClientRect();
+  const ghost = card.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = rect.width + 'px';
+  ghost.style.left = rect.left + 'px';
+  ghost.style.top = rect.top + 'px';
+  document.body.append(ghost);
+  const gap = document.createElement('div');
+  gap.className = 'drop-gap show';
+  gap.style.setProperty('--gap-h', rect.height + 'px');
+  card.after(gap);
+  card.classList.add('dragging');
+  document.body.classList.add('dragging');
+  $('.board')?.classList.add('free');
+  navigator.vibrate?.(8);
+  drag = { id, card, ghost, gap, dx: x - rect.left, dy: y - rect.top, x, y, lane: card.closest('.lane'), raf: 0 };
+  press = null;
+  window.getSelection()?.removeAllRanges();
+  drag.raf = requestAnimationFrame(autoScroll);
+}
+
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y;
+  drag.ghost.style.left = x - drag.dx + 'px';
+  drag.ghost.style.top = y - drag.dy + 'px';
+  let lane = document.elementFromPoint(x, y)?.closest('.lane');
+  const tab = !lane && document.elementFromPoint(x, y)?.closest('.lane-tabs button');
+  if (tab) lane = $$('.lane')[Number(tab.dataset.i)];
+  if (!lane) return;
+  if (lane !== drag.lane) { drag.lane?.classList.remove('drop-target'); drag.lane = lane; }
+  lane.classList.add('drop-target');
+  const list = $('.cards', lane);
+  const cards = $$('.card:not(.dragging)', list);
+  const before = tab ? cards[0] : cards.find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  if (before) { if (drag.gap.nextElementSibling !== before) list.insertBefore(drag.gap, before); }
+  else if (drag.gap.parentElement !== list || drag.gap.nextElementSibling) list.append(drag.gap);
+}
+
+function autoScroll() {
+  if (!drag) return;
+  const board = $('.board');
+  const edge = phone() ? 36 : 60;
+  if (board) {
+    const r = board.getBoundingClientRect();
+    const speed = drag.x < r.left + edge ? -1 : drag.x > r.right - edge ? 1 : 0;
+    if (speed) { board.scrollLeft += speed * (phone() ? 9 : 12); moveDrag(drag.x, drag.y); }
+  }
+  const list = drag.lane && $('.cards', drag.lane);
+  if (list) {
+    const r = list.getBoundingClientRect();
+    const speed = drag.y < r.top + 40 ? -1 : drag.y > r.bottom - 40 ? 1 : 0;
+    if (speed) list.scrollTop += speed * 10;
+  }
+  drag.raf = requestAnimationFrame(autoScroll);
+}
+
+function finishDrag() {
+  cancelAnimationFrame(drag.raf);
+  drag.ghost.remove();
+  drag.gap.remove();
+  drag.card.classList.remove('dragging');
+  drag.lane?.classList.remove('drop-target');
+  document.body.classList.remove('dragging');
+  const board = $('.board');
+  board?.classList.remove('free');
+  drag = null;
+  if (renderLater) { renderLater = false; render(); }
+}
+
+function endDrag() {
+  const { id, gap, lane } = drag;
+  const laneId = gap.closest('.lane')?.dataset.lane || lane?.dataset.lane;
+  // Where the gap sits among the visible cards, turned into a place in the whole lane (filters can hide some).
+  const next = gap.nextElementSibling?.closest?.('.card:not(.dragging)');
+  finishDrag();
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 0);
+  if (!laneId) return render();
+  const full = (I.byLane.get(laneId) || []).filter((t) => t.id !== id);
+  let index = full.length;
+  if (next) index = full.findIndex((t) => t.id === next.dataset.task);
+  else {
+    const visible = filtered(full);
+    if (visible.length && filtering()) index = full.indexOf(visible[visible.length - 1]) + 1;
+  }
+  const t = I.task.get(id);
+  const now = (I.byLane.get(t.lane_id) || []).filter((x) => x.id !== id);
+  if (t.lane_id === laneId && now.indexOf(I.task.get(next?.dataset.task)) === index && (I.byLane.get(laneId) || []).indexOf(t) === index) return render();
+  moveTask(id, laneId, Math.max(0, index));
+}
+function cancelDrag() { finishDrag(); render(); }
+
+/* ---------- Phone lane tabs follow the board ---------- */
+
+const bound = new WeakSet();
+function syncLaneTabs() {
+  const board = $('.board');
+  if (!board || bound.has(board)) { markLaneTab(); return; }
+  bound.add(board);
+  board.addEventListener('scroll', markLaneTab, { passive: true });
+  markLaneTab();
+}
+function markLaneTab() {
+  const board = $('.board');
+  if (!board) return;
+  const lanes = $$('.lane', board);
+  const middle = board.scrollLeft + board.clientWidth / 2;
+  let best = 0;
+  lanes.forEach((l, i) => { if (Math.abs(l.offsetLeft + l.offsetWidth / 2 - middle) < Math.abs(lanes[best].offsetLeft + lanes[best].offsetWidth / 2 - middle)) best = i; });
+  $$('.lane-tabs button').forEach((b, i) => {
+    const on = i === best;
+    if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); if (on) b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+  });
+}
+
+/* ---------- Swipe from the left edge opens the sidebar on a phone ---------- */
+
+let edge = null;
+document.addEventListener('touchstart', (e) => {
+  const touch = e.touches[0];
+  if (phone() && !view.drawer && !view.task && !overlay && touch.clientX < 22) edge = { x: touch.clientX, y: touch.clientY };
+  else if (phone() && view.drawer) edge = { x: touch.clientX, y: touch.clientY, closing: true };
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!edge) return;
+  const touch = e.changedTouches[0];
+  const dx = touch.clientX - edge.x, dy = Math.abs(touch.clientY - edge.y);
+  if (!edge.closing && dx > 60 && dy < 50) { view.drawer = true; render(); }
+  if (edge.closing && dx < -60 && dy < 50) { view.drawer = false; render(); }
+  edge = null;
+}, { passive: true });
+
+/* ================= Toast, sign in, start ================= */
+
+let toastTimer = 0;
+function toast(text, error = false) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.className = `show ${error ? 'error' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, error ? 3500 : 2000);
+}
+
+let session = {};
+function showLogin() {
+  if ($('.login')) return;
+  events?.close();
+  const box = document.createElement('div');
+  box.className = 'login';
+  box.innerHTML = `<form><img src="/icon.svg" alt=""><h1>OpenBoard</h1><p>Enter the access token set on your server (OPENBOARD_TOKEN). This browser remembers it.</p>
+    <input class="field" type="password" name="token" placeholder="Access token" autocomplete="current-password" autofocus required>
+    <button class="btn primary" style="height:34px">Sign in</button><p class="err" style="color:var(--red);min-height:16px"></p></form>`;
+  document.body.append(box);
+  document.getElementById('app').classList.remove('loading');
+  applyTheme(null);
+  box.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const token = box.querySelector('input').value;
+    const response = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+    if (response.ok) { box.remove(); start(); }
+    else box.querySelector('.err').textContent = (await response.json().catch(() => ({}))).error || 'That didn’t work.';
+  };
+}
+
+async function start() {
+  session = await fetch('/api/session').then((r) => r.json()).catch(() => ({}));
+  if (session.token_required && !session.signed_in) return showLogin();
+  await load();
+  connect();
+}
+
+(async function boot() {
+  applySettings();
+  makeGrain();
+  PROJECT_ICONS = await fetch('/icons/project-map.json').then((r) => r.json()).catch(() => ({}));
+  addEventListener('resize', () => { if (D) render(); });
+  start();
+})();

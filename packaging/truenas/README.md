@@ -1,0 +1,100 @@
+# OpenBoard on TrueNAS, over Tailscale
+
+This runs the OpenBoard server on your TrueNAS box and puts it on your tailnet at
+`https://openboard.<your-tailnet>.ts.net`, with a real HTTPS certificate. Any device signed in to your
+Tailscale account can open it: a laptop browser, or your iPhone, where you can add it to the Home Screen
+so it opens full-screen like an app. Nothing is exposed to the internet.
+
+Every device sees the same data. A change on your phone shows on your laptop within a second.
+
+## What you need
+
+- TrueNAS SCALE 24.10 (Electric Eel) or later; its apps run on Docker Compose.
+- A Tailscale account, with the Tailscale app on the devices you'll use.
+
+## 1. Prepare Tailscale
+
+In the [Tailscale admin console](https://login.tailscale.com/admin):
+
+1. **DNS**: turn on **MagicDNS** and **HTTPS Certificates**. Serve needs both to give
+   `openboard.<tailnet>.ts.net` a certificate.
+2. **Settings › Keys**: generate an **auth key**. Make it reusable, or make it one-off and turn off key
+   expiry for the `openboard` machine after it joins (Machines › openboard › Disable key expiry), so it
+   doesn't drop off your tailnet after 90 days.
+
+Treat the key like a password: paste it into TrueNAS only, never into a file you commit.
+
+## 2. Make two datasets
+
+In **Datasets**, under your apps dataset (the file uses `tank/apps/openboard`; use your pool's name):
+
+- `openboard/data` holds OpenBoard's data file and its daily backups. Set its owner to the
+  **apps** user and group (568), so the server, which runs as that user, can write to it.
+- `openboard/tailscale` holds the Tailscale machine's identity, so it keeps its name across restarts.
+
+## 3. Install the app
+
+**Apps › Discover Apps › ⋮ › Install via YAML**, name it `openboard`, and paste
+[`docker-compose.yml`](docker-compose.yml). Change before saving:
+
+- the two `/mnt/tank/apps/openboard/...` paths to your datasets;
+- `TS_AUTHKEY` to the key from step 1;
+- `OPENBOARD_TOKEN` to a long random password, or delete that line. Your tailnet is already private,
+  so the token is an extra lock: the web app asks for it once per browser and remembers it;
+- `TZ` to your time zone.
+
+Once it starts, `openboard` shows up in your Tailscale machines list.
+
+## 4. Open it
+
+- **Laptop**: browse to `https://openboard.<your-tailnet>.ts.net`. You get the desktop layout: sidebar,
+  board, and the task panel.
+- **iPhone**: with Tailscale connected, open the same address in Safari, then tap **Share › Add to Home
+  Screen**. It opens full-screen, with the phone layout: lanes one per screen (swipe, or tap a lane name
+  above them), work items as full-screen sheets, the sidebar behind the button at the top left or a swipe
+  from the left edge, and **+** for a new item. Hold a card for a moment to drag it; drag to the screen's
+  edge to carry it to the next lane.
+
+Your appearance settings (light or dark, accent, card style) are kept per device, while your work items
+live on the server.
+
+## Moving your data in
+
+Export from the desktop app (Settings › Data › Export, or the Mac app's File › Export), then in the web
+app open **Settings › Data › Import** and pick **Merge**. Or copy an existing `OpenBoard.sqlite` into
+the `data` dataset while the app is stopped.
+
+## Agents and the command line
+
+The `openboard` command is inside the container and works on the same data:
+
+```bash
+sudo docker exec -it $(sudo docker ps -qf name=openboard-openboard) openboard tasks WEB
+```
+
+Changes it makes appear in every open page within a second.
+
+## Backups and updates
+
+- A JSON export is written to `data/Backups` once a day; the last 14 are kept. Include the `openboard`
+  datasets in your TrueNAS snapshot tasks too.
+- To update, edit the app and click **Update** (or **Apps › openboard › Pull image**). The image is
+  rebuilt by GitHub Actions on every change to the server.
+
+## Without Tailscale
+
+Remove the `tailscale` service and `network_mode`, add `ports: ["7420:7420"]` to `openboard`, and open
+`http://<truenas-ip>:7420`. Set `OPENBOARD_TOKEN` in that case. The iPhone's Add to Home Screen still
+works, but browsers treat plain HTTP as less trusted, and you can't reach it away from home.
+
+## Troubleshooting
+
+- **The page doesn't load**: check that Tailscale is connected on the device, and that the
+  `openboard` machine shows as connected in the admin console. Look at the app's logs in TrueNAS.
+- **Certificate error on first visit**: Tailscale fetches the certificate on the first HTTPS request;
+  wait a few seconds and reload. Check that HTTPS Certificates is on (step 1).
+- **"can't open /data/OpenBoard.sqlite"**: the `data` dataset isn't writable by user 568; fix its owner.
+- **Image pull denied**: GitHub publishes new container packages as private. Open the package at
+  `github.com/users/bolaji927/packages/container/openboard-server` › Package settings › Change
+  visibility › Public (the image holds the app only, never your data), or add a GHCR login under
+  **Apps › Configuration › Manage Container Images** with a token that can read packages.

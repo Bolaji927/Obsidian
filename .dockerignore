@@ -1,0 +1,7 @@
+target
+.git
+build-dir
+.flatpak-builder
+*.sqlite
+*.sqlite-*
+*.flatpak

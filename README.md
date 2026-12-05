@@ -63,6 +63,38 @@ The build runs offline from `packaging/flatpak/cargo-sources.json`, the list of 
 `Cargo.lock`. After changing dependencies, run `python3 packaging/flatpak/cargo-sources.py`; CI
 fails if the list is out of date.
 
+### Server and web app (TrueNAS, Tailscale, phone)
+
+`openboard-server` (in `server/`) serves the same data to a browser: a web app with the desktop layout
+on a laptop and a phone layout on an iPhone (add it to the Home Screen and it opens full-screen). Every
+open page updates within a second when anything changes, from any device or from the `openboard`
+command. It's one 5.6 MB binary with the web app, fonts and icons built in, and a 50 MB container
+image, `ghcr.io/bolaji927/openboard-server`, built by the **Server image** workflow.
+
+```bash
+cargo run --release -p openboard-server            # then open http://localhost:7420
+```
+
+```bash
+docker run -p 7420:7420 -v openboard-data:/data -e OPENBOARD_TOKEN=some-long-password ghcr.io/bolaji927/openboard-server
+```
+
+[packaging/truenas](packaging/truenas/README.md) has a ready-made TrueNAS app with a Tailscale sidecar,
+so the server is reachable only on your tailnet, at `https://openboard.<tailnet>.ts.net`.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `OPENBOARD_STORE` | `/data/OpenBoard.sqlite` in the image | the data file |
+| `OPENBOARD_LISTEN` | `0.0.0.0:7420` | address and port |
+| `OPENBOARD_TOKEN` | none | when set, the web app asks for it once per browser; scripts send `Authorization: Bearer` |
+| `OPENBOARD_BACKUPS` | on | `0` turns off the daily JSON backup in `Backups/` next to the data file |
+
+The web app is plain HTML, CSS and JavaScript in `server/web/` (no build step); its colors and sizes are
+the variables at the top of `app.css`, matching `app/ui/theme.slint`. The API is `GET /api/state`,
+`POST /api/call` with `{"op": …}`, `GET /api/events` (server-sent events) and `GET /api/export`; see
+`server/src/api.rs`. The desktop app still works on its own local file; syncing it with the server is
+next.
+
 Moving from the Mac? Export from the Mac app (File › Export), then
 `openboard-app --import OpenBoard.json`, or use Import in Settings › Data.
 
@@ -104,6 +136,7 @@ claude mcp add openboard -- openboard mcp       # or any MCP client
 Slint UI (app/ui/*.slint)        what you see: theme, sidebar, board, panel, sheets
    |  app/src: state.rs turns store data into UI models and runs every action
 Rust core (core/)                models, rules, SQLite, search, export/import, the agent command
+   |  server/: the core over HTTP, with live updates and the web app (server/web) built in
 ```
 
 - **`core/`** is the OpenBoard core from the Mac app, unchanged except for `cli::default_store_path`,

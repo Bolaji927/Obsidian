@@ -1,5 +1,8 @@
 [workspace]
-members = ["core", "app"]
+members = ["core", "app", "server"]
+# A plain `cargo build` builds the desktop app and the agent command; the server is built with
+# `cargo build -p openboard-server` (see Dockerfile).
+default-members = ["core", "app"]
 resolver = "3"
 
 [profile.release]

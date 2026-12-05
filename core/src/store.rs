@@ -343,6 +343,11 @@ impl ProjectStore {
     }
 
     /// Every task in the project, ordered within its lane.
+    /// One task by id, archived or not.
+    pub fn task(&self, id: String) -> Result<TaskItem, CoreError> {
+        db::task(&self.connection(), &id)
+    }
+
     pub fn tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
         db::tasks_in_project(&self.connection(), &project_id)
     }

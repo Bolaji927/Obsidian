@@ -1,0 +1,58 @@
+# OpenBoard on TrueNAS SCALE (24.10 or later): Apps > Discover Apps > ⋮ > Install via YAML,
+# then paste this file. See packaging/truenas/README.md for the steps before and after.
+#
+# Two containers share one network:
+#   tailscale  joins your tailnet as "openboard" and serves https://openboard.<tailnet>.ts.net
+#   openboard  the OpenBoard server (web app, API, live sync) on port 7420
+#
+# Change before installing:
+#   - the two host paths under /mnt/tank/apps/openboard to datasets on your pool
+#   - TS_AUTHKEY: an auth key from https://login.tailscale.com/admin/settings/keys
+#   - OPENBOARD_TOKEN: optional, a long random password for the web app (or delete the line)
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: openboard
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: tskey-auth-REPLACE-ME
+      TS_HOSTNAME: openboard
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+    configs:
+      - source: serve
+        target: /config/serve.json
+    volumes:
+      - /mnt/tank/apps/openboard/tailscale:/var/lib/tailscale
+    # Uncomment to also reach OpenBoard on your home network at http://<truenas-ip>:7420
+    # ports:
+    #   - "7420:7420"
+
+  openboard:
+    image: ghcr.io/bolaji927/openboard-server:latest
+    restart: unless-stopped
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    user: "568:568"
+    environment:
+      OPENBOARD_TOKEN: REPLACE-WITH-A-LONG-RANDOM-PASSWORD
+      TZ: America/New_York
+    volumes:
+      - /mnt/tank/apps/openboard/data:/data
+
+configs:
+  serve:
+    # Tailscale Serve: HTTPS on 443 with a real certificate for openboard.<tailnet>.ts.net,
+    # forwarded to OpenBoard. Only devices on your tailnet can reach it.
+    content: |
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": {
+          "$${TS_CERT_DOMAIN}:443": {
+            "Handlers": { "/": { "Proxy": "http://127.0.0.1:7420" } }
+          }
+        }
+      }

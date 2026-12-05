@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>OpenBoard</title>
+<meta name="description" content="Plan. Organize. Execute.">
+<meta name="theme-color" content="#F6F6F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#212123" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="OpenBoard">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/JetBrainsMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/JetBrainsMono-Medium.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="app" class="loading">
+  <div class="backdrop" aria-hidden="true"><div class="grad"></div><div class="grain"></div></div>
+  <aside id="sidebar" aria-label="Sidebar"></aside>
+  <div id="scrim" data-act="close-drawer"></div>
+  <header id="topbar"></header>
+  <main id="page"></main>
+  <aside id="panel" aria-label="Work item"></aside>
+</div>
+<div id="overlay"></div>
+<div id="menu"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>OpenBoard needs JavaScript.</noscript>
+</body>
+</html>
