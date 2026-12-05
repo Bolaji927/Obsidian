@@ -7,6 +7,20 @@ so it opens full-screen like an app. Nothing is exposed to the internet.
 
 Every device sees the same data. A change on your phone shows on your laptop within a second.
 
+## The quick way: one command over SSH
+
+From a Mac or Linux computer that can reach the TrueNAS box (SSH enabled under **System › Services**):
+
+```bash
+packaging/truenas/install.sh truenas_admin@truenas.local tank
+```
+
+Use your box's address and your pool's name. It creates the datasets, installs the app with a fresh
+random access token, and prints a Tailscale link: open it to add the box to your tailnet, so no auth key
+is needed. Then do step 1's DNS settings below and go to step 4. Running it again updates the app.
+
+The rest of this page is the same thing by hand, in the TrueNAS web interface.
+
 ## What you need
 
 - TrueNAS SCALE 24.10 (Electric Eel) or later; its apps run on Docker Compose.
