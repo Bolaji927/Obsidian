@@ -453,7 +453,9 @@ impl Remote {
         let text = response.body_mut().with_config().limit(512 * 1024 * 1024).read_to_string().unwrap_or_default();
         match status {
             200..=299 => Ok(text),
-            401 => Err(failure("The server wants an access token, or a different one. Set it in Settings › Sync.")),
+            401 => Err(failure(
+                "The server wants a token, or a different one (it may have been revoked). Set it in Settings › Sync.",
+            )),
             _ => {
                 let message = serde_json::from_str::<Value>(&text)
                     .ok()
@@ -650,7 +652,7 @@ mod tests {
         let token = std::env::var("OPENBOARD_TEST_TOKEN").unwrap_or_default();
         if !token.is_empty() {
             let error = Remote::connect_typed(&address, "wrong").err().expect("a wrong token is refused");
-            assert!(error.contains("access token"), "{error}");
+            assert!(error.contains("wants a token"), "{error}");
         }
         let store = Store::Remote(Box::new(Remote::connect_typed(&address, &token).expect("connects")));
         assert!(store.online());

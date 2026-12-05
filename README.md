@@ -110,7 +110,8 @@ so the server is reachable only on your tailnet, at `https://openboard.<tailnet>
 | --- | --- | --- |
 | `OPENBOARD_STORE` | `/data/OpenBoard.sqlite` in the image | the data file |
 | `OPENBOARD_LISTEN` | `0.0.0.0:7420` | address and port |
-| `OPENBOARD_TOKEN` | none | when set, the web app asks for it once per browser; scripts send `Authorization: Bearer` |
+| `OPENBOARD_TOKEN` | none | the access token: creates your login (user name and password) on the first visit, resets a forgotten password, and works as `Authorization: Bearer` for apps |
+| `OPENBOARD_PUBLIC` | off | `1` when the server is on the public internet: it won't start without a token or login |
 | `OPENBOARD_BACKUPS` | on | `0` turns off the daily JSON backup in `Backups/` next to the data file |
 
 The web app is plain HTML, CSS and JavaScript in `server/web/` (no build step); its colors and sizes are
@@ -118,10 +119,22 @@ the variables at the top of `app.css`, matching `app/ui/theme.slint`. The API is
 `POST /api/call` with `{"op": …}`, `GET /api/events` (server-sent events) and `GET /api/export`; see
 `server/src/api.rs`.
 
+### Signing in
+
+With `OPENBOARD_TOKEN` set, the first visit asks for it once to create your login: a user name and a
+password of 10 characters or more (stored as an Argon2 hash in `auth.json` next to the data file).
+After that, browsers sign in with the password and stay signed in for 30 days from their last visit.
+**Settings › Security…** in the web app changes the password, turns on two-step sign-in (a code from
+an authenticator app, scanned from a QR code), lists the signed-in browsers to sign out one or all,
+and makes **app tokens** for the desktop app, scripts and agents, each revocable on its own. App
+tokens can use your work items but can't change the login. Five wrong tries from one address lock it
+out for 15 minutes. Forgot the password? **Forgot your password?** on the sign-in page sets a new one
+with the access token, and signs out every browser.
+
 ### Syncing the desktop app
 
 In **Settings › Sync**, enter the server's address (`https://openboard.<tailnet>.ts.net`, or
-`192.168.1.20:7420` on your network) and its access token, then **Connect**. The app then works on the
+`192.168.1.20:7420` on your network) and an app token (or the access token), then **Connect**. The app then works on the
 server's data: changes made on your phone, in the web app, on another computer, or by an agent show in
 the window within a second, and yours show there. **Copy** (in the same tab) merges this computer's
 local projects into the server once, to move in.
@@ -179,7 +192,7 @@ computers share, from any computer on your tailnet:
 
 ```bash
 claude mcp add --transport http openboard https://openboard.<tailnet>.ts.net/api/mcp \
-    --header "Authorization: Bearer <your access token>"
+    --header "Authorization: Bearer <an app token>"
 ```
 
 Then ask, for example, "add a Holiday sale module to WEB with three tasks for the banner, the email

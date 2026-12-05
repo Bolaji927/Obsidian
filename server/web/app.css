@@ -461,3 +461,13 @@ button.tile:hover { border-color: color-mix(in srgb, var(--card-border) 40%, var
 @media (min-width: 761px) { .phone-only, .lane-tabs, .fab { display: none !important; } }
 @media (hover: none) { .lane-head .btn, .section-title .add { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Sign-in and security */
+.login .linkish, .linkish { background: none; border: 0; padding: 2px; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.login .code[hidden] { display: none; }
+.settings-group .acc-form { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 0; }
+.acc-buttons { display: flex; gap: 6px; justify-content: flex-end; }
+.qr { align-self: center; width: 180px; height: 180px; background: #fff; border-radius: 10px; padding: 8px; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.hint { color: var(--text-3); font-size: 11.5px; font-weight: 400; }
+.settings-group .formline .k .ic { vertical-align: -2px; }

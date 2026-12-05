@@ -760,7 +760,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -992,15 +992,164 @@ function settingsHTML() {
         <div class="formline"><span class="k">Everything, as JSON</span><button class="btn small" data-act="export">${ic('download', 's13')}Export</button></div>
         <div class="formline"><span class="k">From an OpenBoard file</span><button class="btn small" data-act="import">${ic('upload', 's13')}Import</button></div>
       </div>
+      ${session.token_required ? `<div class="settings-title">Sign-in</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">${session.user ? `Signed in as <b>${esc(session.user)}</b>` : session.via === 'token' ? 'Signed in with the access token' : 'Signed in'}</span>
+          <button class="btn small" data-act="open-access">${ic('shield-check', 's13')}${session.has_login ? 'Security…' : 'Create login…'}</button>
+          ${session.via === 'session' || session.via === 'token' ? `<button class="btn small danger" data-act="logout">${ic('log-out', 's13')}Sign out</button>` : ''}</div>
+      </div>` : ''}
       <div class="settings-title">This device</div>
       <div class="settings-group">
         <div class="formline"><span class="k" style="color:var(--text-2);font-size:12px">These settings are kept in this browser. Your work items live on the server and are the same everywhere.</span></div>
-        ${session.token_required ? `<div class="formline"><span class="k">Signed in with an access token</span><button class="btn small danger" data-act="logout">Sign out</button></div>` : ''}
         <div class="formline"><span class="k" style="color:var(--text-3);font-size:11.5px">OpenBoard server ${esc(session.version || '')}</span></div>
       </div>
     </div>
   </div>`;
 }
+
+/* ---------- Sign-in and security ---------- */
+
+const ago = (seconds) => {
+  const d = Math.max(0, Date.now() / 1000 - seconds);
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} minutes ago`;
+  if (d < 86400 * 2) return `${Math.round(d / 3600)} hours ago`;
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+async function account(op, args = {}) {
+  const response = await postJSON('/api/account', { op, ...args }).catch(() => null);
+  const body = await response?.json().catch(() => ({})) || { error: 'The server can’t be reached.' };
+  if (!response?.ok) { toast(body.error || 'That didn’t work.', true); throw new Error(body.error); }
+  return body;
+}
+async function openAccess() {
+  openOverlay('access', { data: null, f: {}, step: null, made: null });
+  refreshAccess();
+}
+async function refreshAccess() {
+  const data = await account('summary').catch(() => null);
+  if (overlay?.kind === 'access') { overlay.data = data; renderOverlay(); }
+}
+
+function accessHTML() {
+  const a = overlay, d = a.data;
+  const input = (k, placeholder, type = 'password', auto = 'off', extra = '') => `<input class="field" type="${type}" placeholder="${placeholder}" value="${esc(a.f[k] || '')}" data-input="acc" data-k="${k}" data-keep="acc-${k}" autocomplete="${auto}" autocapitalize="off" spellcheck="false" ${extra}>`;
+  let body;
+  if (!d) body = '<p class="hint" style="margin:0">Loading…</p>';
+  else if (!d.name) {
+    body = `<p style="margin:0;color:var(--text-2)">Sign in with a user name and password instead of the access token. The access token keeps working for apps and for resetting a forgotten password.</p>
+      <div class="formrow"><label>User name</label>${input('name', 'User name', 'text', 'username')}</div>
+      <div class="formrow"><label>Password (10 characters or more)</label>${input('new', 'New password', 'password', 'new-password')}</div>
+      <div class="formrow"><label>Password again</label>${input('again', 'New password again', 'password', 'new-password')}</div>
+      <div><button class="btn primary" data-act="acc-create">Create login</button></div>`;
+  } else {
+    const step = a.step;
+    body = `
+      <div class="settings-title">Login</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k">User name</span><span style="color:var(--text-2)">${esc(d.name)}</span><button class="btn small" data-act="acc-rename">${ic('pencil', 's13')}Change</button></div>
+        ${a.f.pw ? `<div class="formline acc-form">${input('current', 'Current password', 'password', 'current-password', 'autofocus')}${input('new', 'New password', 'password', 'new-password')}${input('again', 'New password again', 'password', 'new-password')}
+          <div class="acc-buttons"><button class="btn small" data-act="acc-pw" data-v="">Cancel</button><button class="btn small primary" data-act="acc-change-pw">Change password</button></div>
+          <span class="hint">Every other browser is signed out.</span></div>`
+        : `<div class="formline"><span class="k">Password</span><button class="btn small" data-act="acc-pw" data-v="1">${ic('key-round', 's13')}Change…</button></div>`}
+      </div>
+      <div class="settings-title">Two-step sign-in</div>
+      <div class="settings-group">
+        ${d.two_step
+          ? (a.f.off ? `<div class="formline acc-form"><span class="hint">Enter your password to turn two-step sign-in off.</span>${input('password', 'Password', 'password', 'current-password', 'autofocus')}
+              <div class="acc-buttons"><button class="btn small" data-act="acc-off" data-v="">Cancel</button><button class="btn small danger" data-act="acc-two-step-off">Turn off</button></div></div>`
+            : `<div class="formline"><span class="k">${ic('shield-check', 's13')} On: signing in also asks for a code from your authenticator app</span><button class="btn small" data-act="acc-off" data-v="1">Turn off…</button></div>`)
+          : step
+            ? `<div class="formline acc-form"><span class="hint">Scan this with an authenticator app (1Password, Google Authenticator, Authy, your phone’s Passwords app), then type the code it shows.</span>
+                <div class="qr">${step.qr}</div>
+                <span class="hint" style="user-select:all;font-family:"JetBrains Mono", monospace;word-break:break-all">${esc(step.secret)}</span>
+                ${input('code', '6-digit code', 'text', 'one-time-code', 'inputmode="numeric" maxlength="6" autofocus')}
+                <div class="acc-buttons"><button class="btn small" data-act="acc-two-step-cancel">Cancel</button><button class="btn small primary" data-act="acc-two-step-confirm">Turn on</button></div></div>`
+            : `<div class="formline"><span class="k">Off. With it on, a stolen password isn’t enough.</span><button class="btn small" data-act="acc-two-step-start">${ic('smartphone', 's13')}Set up…</button></div>`}
+      </div>
+      <div class="settings-title">Signed-in browsers</div>
+      <div class="settings-group">
+        ${d.sessions.map((x) => `<div class="formline"><span class="k">${ic(/iPhone|iPad|Android/.test(x.device) ? 'smartphone' : 'monitor', 's13')} ${esc(x.device)}<br><span class="hint">${x.current ? 'This browser · ' : ''}signed in ${ago(x.created)}, last used ${ago(x.seen)}</span></span>
+          ${x.current ? '' : `<button class="btn small" data-act="acc-end" data-id="${x.id}">Sign out</button>`}</div>`).join('') || '<div class="formline"><span class="k hint">None.</span></div>'}
+        ${d.sessions.filter((x) => !x.current).length ? '<div class="formline"><span class="k"></span><button class="btn small danger" data-act="acc-others">Sign out all others</button></div>' : ''}
+      </div>
+      <div class="settings-title">App tokens</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k hint">For the desktop app, scripts, and agents (MCP). Each can be revoked on its own. They can use your work items but not change this page.</span></div>
+        ${a.made ? `<div class="formline acc-form"><span class="hint">Copy <b>${esc(a.made.name)}</b> now. It isn’t shown again.</span>
+          <div style="display:flex;gap:6px"><input class="field" readonly value="${esc(a.made.token)}" style="font-family:"JetBrains Mono", monospace;font-size:12px" data-keep="acc-made"><button class="btn small" data-act="acc-copy">${ic('copy', 's13')}Copy</button></div></div>` : ''}
+        ${d.tokens.map((t) => `<div class="formline"><span class="k">${ic('key-round', 's13')} ${esc(t.name)}<br><span class="hint">made ${ago(t.created)}${t.used ? `, last used ${ago(t.used)}` : ', never used'}</span></span><button class="btn small danger" data-act="acc-revoke" data-id="${t.id}">Revoke</button></div>`).join('')}
+        <div class="formline"><span class="k"></span><button class="btn small" data-act="acc-new-token">${ic('plus', 's13')}New token…</button></div>
+      </div>`;
+  }
+  return `<div class="sheet" role="dialog" aria-label="Sign-in and security">
+    <div class="sheet-head">${ic('shield-check')}<h2>Sign-in and security</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">${body}</div>
+  </div>`;
+}
+
+const accessActions = {
+  'open-access': () => openAccess(),
+  'acc-create': async () => {
+    const f = overlay.f;
+    if (f.new !== f.again) return toast('The two passwords don’t match.', true);
+    const response = await postJSON('/api/setup', { name: f.name || '', password: f.new || '', token: '' }).catch(() => null);
+    const body = await response?.json().catch(() => ({})) || {};
+    if (!response?.ok) {
+      // The access token proves it: ask for it when the server wants it.
+      if (response?.status === 401) {
+        const token = await ask('Access token', { text: 'Enter the access token set on your server (OPENBOARD_TOKEN).', ok: 'Create login' });
+        if (!token) return;
+        const again = await postJSON('/api/setup', { name: f.name || '', password: f.new || '', token });
+        if (!again.ok) return toast((await again.json().catch(() => ({}))).error || 'That didn’t work.', true);
+      } else return toast(body.error || 'That didn’t work.', true);
+    }
+    toast('Login created');
+    session = await fetch('/api/session').then((r) => r.json()).catch(() => session);
+    openAccess();
+  },
+  'acc-rename': async () => {
+    const name = await ask('User name', { value: overlay.data.name });
+    if (!name) return openAccess();
+    await account('rename', { name }).catch(() => {});
+    session.user = name;
+    openAccess();
+  },
+  'acc-pw': (el) => { overlay.f = { pw: el.dataset.v }; renderOverlay(); },
+  'acc-change-pw': async () => {
+    const f = overlay.f;
+    if (f.new !== f.again) return toast('The two passwords don’t match.', true);
+    await account('change_password', { current: f.current || '', new: f.new || '' }).then(() => { toast('Password changed'); overlay.f = {}; refreshAccess(); }).catch(() => {});
+  },
+  'acc-off': (el) => { overlay.f = { off: el.dataset.v }; renderOverlay(); },
+  'acc-two-step-off': async () => {
+    await account('two_step_off', { password: overlay.f.password || '' }).then(() => { toast('Two-step sign-in is off'); overlay.f = {}; refreshAccess(); }).catch(() => {});
+  },
+  'acc-two-step-start': async () => {
+    const step = await account('two_step_start').catch(() => null);
+    if (step && overlay?.kind === 'access') { overlay.step = step; overlay.f = {}; renderOverlay(); setTimeout(() => $('#overlay [data-k="code"]')?.focus(), 30); }
+  },
+  'acc-two-step-cancel': () => { overlay.step = null; renderOverlay(); },
+  'acc-two-step-confirm': async () => {
+    await account('two_step_confirm', { code: (overlay.f.code || '').trim() }).then(() => { toast('Two-step sign-in is on'); overlay.step = null; overlay.f = {}; refreshAccess(); }).catch(() => {});
+  },
+  'acc-end': async (el) => { await account('end_session', { id: el.dataset.id }).catch(() => {}); refreshAccess(); },
+  'acc-others': async () => { await account('sign_out_others').catch(() => {}); toast('Other browsers signed out'); refreshAccess(); },
+  'acc-new-token': async () => {
+    const name = await ask('New app token', { placeholder: 'Work laptop, Claude, a script…', text: 'Name it after where you’ll use it, so you know which to revoke.', ok: 'Make token' });
+    const made = name ? await account('create_token', { name }).catch(() => null) : null;
+    await openAccess();
+    if (made && overlay?.kind === 'access') { overlay.made = made; renderOverlay(); }
+  },
+  'acc-copy': () => { navigator.clipboard?.writeText(overlay.made.token).then(() => toast('Copied'), () => $('#overlay [data-keep="acc-made"]')?.select()); },
+  'acc-revoke': async (el) => {
+    const t = overlay.data.tokens.find((x) => x.id === el.dataset.id);
+    const ok = await ask(`Revoke ${t?.name || 'token'}?`, { text: 'Anything using it stops working at once.', ok: 'Revoke', danger: true, input: false });
+    if (ok) await account('revoke_token', { id: el.dataset.id }).catch(() => {});
+    openAccess();
+  },
+};
 
 /* ---------- Ask (a small form) ---------- */
 
@@ -1453,6 +1602,7 @@ const A = {
   export: () => exportData(),
   import: () => importData(),
   logout: async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); },
+  ...accessActions,
   'ask-ok': () => askOK(),
   'unarchive-project': async (el) => { await api('set_project_archived', { id: el.dataset.id, archived: false }).catch(() => null); load(); },
   'manage-menu': (el) => {
@@ -1495,6 +1645,7 @@ document.addEventListener('input', (e) => {
     case 'draft-title': overlay.draft.title = v; break;
     case 'draft-notes': overlay.draft.notes = v; break;
     case 'ask': overlay.value = v; break;
+    case 'acc': overlay.f[el.dataset.k] = v; break;
     case 'proj-name': overlay.draft.name = v; break;
     case 'proj-key': overlay.draft.key = v.toUpperCase(); break;
     case 'proj-emoji': if (v.trim()) { overlay.draft.icon = [...v.trim()].slice(0, 2).join(''); const g = $('#overlay .sheet-head .glyph'); if (g) g.outerHTML = glyph(overlay.draft, true); } break;
@@ -1751,23 +1902,60 @@ function toast(text, error = false) {
 }
 
 let session = {};
-function showLogin() {
-  if ($('.login')) return;
+const postJSON = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// The sign-in screen: create the login (first visit, or a forgotten password, with the access token),
+// sign in with name and password (and a code when two-step sign-in is on), or, before there is a
+// login, the access token alone.
+function showLogin(mode) {
+  mode ||= session.setup_needed ? 'setup' : session.has_login ? 'login' : 'token';
+  $('.login')?.remove();
   events?.close();
   const box = document.createElement('div');
   box.className = 'login';
-  box.innerHTML = `<form><img src="/icon.svg" alt=""><h1>OpenBoard</h1><p>Enter the access token set on your server (OPENBOARD_TOKEN). This browser remembers it.</p>
-    <input class="field" type="password" name="token" placeholder="Access token" autocomplete="current-password" autofocus required>
-    <button class="btn primary" style="height:34px">Sign in</button><p class="err" style="color:var(--red);min-height:16px"></p></form>`;
+  const field = (name, placeholder, type = 'text', auto = '', extra = '') => `<input class="field" type="${type}" name="${name}" placeholder="${placeholder}" autocomplete="${auto}" autocapitalize="off" spellcheck="false" ${extra}>`;
+  const bodies = {
+    login: `<p>Sign in to your OpenBoard.</p>
+      ${field('name', 'User name', 'text', 'username', 'required autofocus')}
+      ${field('password', 'Password', 'password', 'current-password', 'required')}
+      <div class="code" hidden>${field('code', '6-digit code', 'text', 'one-time-code', 'inputmode="numeric" maxlength="6"')}</div>
+      <button class="btn primary" style="height:34px">Sign in</button>
+      <button type="button" class="linkish" data-mode="reset">Forgot your password?</button>`,
+    setup: `<p>${mode === 'reset' ? '' : 'Welcome. '}Choose a user name and a password${mode === 'reset' ? '' : ' for signing in'} (10 characters or more). Prove it’s your server with the access token you set on it (OPENBOARD_TOKEN).</p>
+      ${field('token', 'Access token', 'password', 'off', 'required autofocus')}
+      ${field('name', 'User name', 'text', 'username', 'required')}
+      ${field('password', 'New password', 'password', 'new-password', 'required minlength="10"')}
+      ${field('again', 'New password again', 'password', 'new-password', 'required')}
+      <button class="btn primary" style="height:34px">${mode === 'reset' ? 'Save and sign in' : 'Create login'}</button>
+      ${mode === 'reset' ? '<button type="button" class="linkish" data-mode="login">Back to sign in</button>' : ''}`,
+    token: `<p>Enter the access token set on your server (OPENBOARD_TOKEN).</p>
+      ${field('token', 'Access token', 'password', 'current-password', 'required autofocus')}
+      <button class="btn primary" style="height:34px">Sign in</button>`,
+  };
+  box.innerHTML = `<form><img src="/icon.svg" alt=""><h1>OpenBoard</h1>${bodies[mode === 'reset' ? 'setup' : mode]}<p class="err" role="alert" style="color:var(--red);min-height:16px"></p></form>`;
   document.body.append(box);
   document.getElementById('app').classList.remove('loading');
   applyTheme(null);
-  box.querySelector('form').onsubmit = async (e) => {
+  const form = box.querySelector('form');
+  const err = box.querySelector('.err');
+  form.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => showLogin(b.dataset.mode); });
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const token = box.querySelector('input').value;
-    const response = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
-    if (response.ok) { box.remove(); start(); }
-    else box.querySelector('.err').textContent = (await response.json().catch(() => ({}))).error || 'That didn’t work.';
+    const v = Object.fromEntries(new FormData(form));
+    if ((mode === 'setup' || mode === 'reset') && v.password !== v.again) { err.textContent = 'The two passwords don’t match.'; return; }
+    const button = form.querySelector('.btn.primary');
+    button.disabled = true;
+    err.textContent = '';
+    const url = mode === 'setup' || mode === 'reset' ? '/api/setup' : '/api/login';
+    const response = await postJSON(url, v).catch(() => null);
+    button.disabled = false;
+    if (response?.ok) { box.remove(); start(); return; }
+    const body = await response?.json().catch(() => ({})) || { error: 'The server can’t be reached.' };
+    if (body.need_code) {
+      const code = box.querySelector('.code');
+      if (code.hidden) { code.hidden = false; code.querySelector('input').focus(); err.textContent = ''; return; }
+    }
+    err.textContent = body.error || 'That didn’t work.';
   };
 }
 

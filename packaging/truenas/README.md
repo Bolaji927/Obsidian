@@ -63,8 +63,10 @@ Once it starts, `openboard` shows up in your Tailscale machines list.
 
 ## 4. Open it
 
-- **Laptop**: browse to `https://openboard.<your-tailnet>.ts.net`. You get the desktop layout: sidebar,
-  board, and the task panel.
+- **Laptop**: browse to `https://openboard.<your-tailnet>.ts.net`. The first time, it asks for the
+  access token the installer printed (`OPENBOARD_TOKEN`), to create your login: a user name and a
+  password. From then on you sign in with those. **Settings › Security…** turns on two-step sign-in and
+  makes app tokens. You get the desktop layout: sidebar, board, and the task panel.
 - **iPhone**: with Tailscale connected, open the same address in Safari, then tap **Share › Add to Home
   Screen**. It opens full-screen, with the phone layout: lanes one per screen (swipe, or tap a lane name
   above them), work items as full-screen sheets, the sidebar behind the button at the top left or a swipe
@@ -74,8 +76,8 @@ Once it starts, `openboard` shows up in your Tailscale machines list.
 Your appearance settings (light or dark, accent, card style) are kept per device, while your work items
 live on the server.
 
-- **Linux desktop app**: Settings › Sync, enter `https://openboard.<your-tailnet>.ts.net` and the access
-  token, and Connect. **Copy** in the same tab moves the desktop's existing projects to the server.
+- **Linux desktop app**: Settings › Sync, enter `https://openboard.<your-tailnet>.ts.net` and an app
+  token (Settings › Security… › New token in the web app), and Connect. **Copy** in the same tab moves the desktop's existing projects to the server.
 
 ## Moving your data in
 
@@ -89,12 +91,12 @@ The server has an MCP endpoint at `/api/mcp`, so you can ask Claude to add work 
 same data. On a computer on your tailnet, with Claude Code:
 
 ```bash
-claude mcp add --transport http openboard https://openboard.<your-tailnet>.ts.net/api/mcp --header "Authorization: Bearer <your access token>"
+claude mcp add --transport http openboard https://openboard.<your-tailnet>.ts.net/api/mcp --header "Authorization: Bearer <an app token>"
 ```
 
 Check it with `claude mcp list` (it shows "Connected"), then ask in plain words, such as "make a module
 called Kitchen in HOME and add tasks for the tiles, the sink and the lights". Changes show in the web
-app and the desktop apps within a second. It uses the same access token as the web app. Claude on
+app and the desktop apps within a second. Make the app token in the web app's **Settings › Security… › New token**, and revoke it there. Claude on
 claude.ai and the phone apps can't reach a private tailnet, so this is for Claude Code and other MCP
 clients on your own computers.
 

@@ -870,7 +870,7 @@ export component SettingsSheet inherits Rectangle {
 
                         token-field := InlineField {
                             input-type: InputType.password;
-                            placeholder: App.sync-has-token ? "Saved (leave empty to keep it)" : "The OPENBOARD_TOKEN the installer printed";
+                            placeholder: App.sync-has-token ? "Saved (leave empty to keep it)" : "An app token (web app › Settings › Security), or OPENBOARD_TOKEN";
                             accepted => { Api.sync-connect(url-field.text, token-field.text); token-field.text = ""; }
                         }
                     }

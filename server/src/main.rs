@@ -7,9 +7,13 @@
 //! Settings, all optional, as environment variables:
 //!   OPENBOARD_STORE     data file (default: the platform's OpenBoard data folder, /data in the image)
 //!   OPENBOARD_LISTEN    address to listen on (default 0.0.0.0:7420)
-//!   OPENBOARD_TOKEN     an access token; when set, every API call needs it (login page in the app)
+//!   OPENBOARD_TOKEN     the access token: creates the login (user name and password) on the first
+//!                       visit, replaces a forgotten password, and works as a bearer token for apps
+//!   OPENBOARD_PUBLIC    "1" when the server is on the public internet (Tailscale Funnel): refuses
+//!                       to start without OPENBOARD_TOKEN or a login
 //!   OPENBOARD_BACKUPS   "0" turns off the daily JSON backup next to the data file
 
+mod accounts;
 mod api;
 mod assets;
 mod auth;
@@ -30,6 +34,8 @@ pub struct Shared {
     pub store: Arc<ProjectStore>,
     pub store_path: String,
     pub token: Option<String>,
+    /// The login, browser sessions and app tokens (auth.json next to the data file).
+    pub accounts: accounts::Accounts,
     /// Goes up by one for every change, ours or another program's. Pages reload when it moves.
     pub revision: AtomicI64,
     pub changes: watch::Sender<i64>,
@@ -87,8 +93,19 @@ fn main() {
         });
     let backups = std::env::var("OPENBOARD_BACKUPS").map(|v| v != "0").unwrap_or(true);
 
+    let accounts_path = std::path::Path::new(&store_path).with_file_name("auth.json");
+    let accounts = accounts::Accounts::open(accounts_path);
+    let public = std::env::var("OPENBOARD_PUBLIC").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if public && token.is_none() && !accounts.has_user() {
+        eprintln!(
+            "openboard-server: OPENBOARD_PUBLIC is on but there is no OPENBOARD_TOKEN and no login, so anyone \
+             on the internet could use it. Set OPENBOARD_TOKEN."
+        );
+        std::process::exit(1);
+    }
+
     let (changes, _) = watch::channel(0);
-    let shared = Arc::new(Shared { store, store_path, token, revision: AtomicI64::new(0), changes });
+    let shared = Arc::new(Shared { store, store_path, token, accounts, revision: AtomicI64::new(0), changes });
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     runtime.block_on(serve(shared, listen, backups));
@@ -133,6 +150,8 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
         .route("/session", get(auth::session))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
+        .route("/setup", post(auth::setup))
+        .route("/account", post(auth::account))
         .layer(axum::middleware::from_fn_with_state(shared.clone(), auth::require));
 
     let app = Router::new()
@@ -151,9 +170,18 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
     println!(
         "OpenBoard server on http://{listen} — data: {} — {}",
         shared.store_path,
-        if shared.token.is_some() { "token required" } else { "no token (anyone who can reach it can use it)" }
+        if shared.accounts.has_user() {
+            "sign-in required"
+        } else if shared.token.is_some() {
+            "token required (open it in a browser to create your login)"
+        } else {
+            "no token (anyone who can reach it can use it)"
+        }
     );
-    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await.unwrap();
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown())
+        .await
+        .unwrap();
 }
 
 fn healthy() -> bool {
@@ -191,7 +219,9 @@ Usage: openboard-server
 Environment:
   OPENBOARD_STORE     data file (default: ~/.local/share/OpenBoard/OpenBoard.sqlite)
   OPENBOARD_LISTEN    address and port (default 0.0.0.0:7420)
-  OPENBOARD_TOKEN     access token; when set, the web app asks for it once per browser
+  OPENBOARD_TOKEN     access token: create your login with it on the first visit, reset a forgotten
+                      password with it, or send it as a bearer token from apps and agents
+  OPENBOARD_PUBLIC    1 when it's on the public internet: refuses to start without a token or login
   OPENBOARD_BACKUPS   0 turns off the daily JSON backup in <data folder>/Backups
 
 Open http://<host>:7420 in a browser. The `openboard` command works on the same data file, and the

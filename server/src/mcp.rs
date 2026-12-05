@@ -8,7 +8,7 @@
 //!
 //! The same tools as `openboard mcp` (the core's `agent.rs`), with the same names people see
 //! (`WEB-12`, lane names), answered as JSON (MCP's Streamable HTTP transport, no server-sent
-//! stream). The access token guards it like the rest of the API. Every open page and desktop app
+//! stream). An app token (or the access token) guards it like the rest of the API. Every open page and desktop app
 //! shows a change within a second.
 
 use axum::Json;
