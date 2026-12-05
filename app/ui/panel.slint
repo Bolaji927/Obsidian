@@ -1,0 +1,548 @@
+import { ScrollView, TextEdit, DatePickerPopup } from "std-widgets.slint";
+import { Theme, Colors } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, ChangeItem } from "data.slint";
+import { Icon, ProjectGlyph, Button, IconButton, ValueButton, LabelChip, KindIcon, PriorityIcon, StatusIcon, PopupSurface, MenuRow, MenuSeparator, Segmented, EmptyText, InlineField } from "components.slint";
+
+component PropertyRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    height: 42px;
+    HorizontalLayout {
+        spacing: 10px;
+        Icon {
+            source: icon;
+            size: 15px;
+            tint: Theme.text-3;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            width: 80px;
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: end;
+            spacing: 6px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            @children
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        x: 26px;
+        width: parent.width - 26px;
+        height: 1px;
+        background: Theme.separator;
+    }
+}
+
+component ChangeRow inherits Rectangle {
+    in property <ChangeItem> change;
+    border-radius: 12px;
+    background: Theme.dark ? #FFFFFF0D : #FFFFFFA6;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            Icon {
+                size: 14px;
+                tint: Theme.text-2;
+                y: (parent.height - self.height) / 2;
+                source: change.field == "created" ? Icons.circle-plus : change.field == "title" ? Icons.type : change.field == "notes" ? Icons.text-align-start : change.field == "status" ? Icons.circle-dashed : change.field == "type" ? Icons.layout-grid : change.field == "priority" ? Icons.sliders-horizontal : change.field == "due date" ? Icons.calendar : change.field == "module" ? Icons.package : change.field == "labels" ? Icons.tag : change.field == "archived" ? Icons.archive : change.field == "restored" ? Icons.undo-2 : Icons.pencil;
+            }
+
+            Text {
+                text: change.title;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: change.when;
+                color: Theme.text-2;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+
+        if change.kind == 1: Text {
+            text: "In " + change.new;
+            color: Theme.text-2;
+            font-size: 12.5px;
+        }
+        if change.kind == 0: VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: change.old == "" ? "None" : change.old;
+                color: Theme.text-2;
+                font-size: 12.5px;
+                font-italic: change.old == "";
+                wrap: word-wrap;
+                max-height: change.field == "notes" ? 70px : 36px;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                Icon {
+                    source: Icons.move-down-right;
+                    size: 12px;
+                    tint: Theme.text-3;
+                }
+
+                Text {
+                    text: change.new == "" ? "None" : change.new;
+                    color: Theme.text;
+                    font-size: 12.5px;
+                    font-italic: change.new == "";
+                    wrap: word-wrap;
+                    max-height: change.field == "notes" ? 70px : 36px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+}
+
+export component TaskPanel inherits Rectangle {
+    // Notes are saved when they lose focus, when another task opens, or when the panel closes,
+    // so the history gets one entry per edit rather than one per key.
+    property <string> notes-task;
+    property <bool> notes-dirty: false;
+    property <string> shown-task: App.task.id;
+    changed shown-task => {
+        save-notes();
+        notes.text = App.task.notes;
+        root.notes-task = App.task.id;
+        root.notes-dirty = false;
+    }
+    init => {
+        notes.text = App.task.notes;
+        root.notes-task = App.task.id;
+    }
+    public function save-notes() {
+        if root.notes-dirty && root.notes-task != "" {
+            Api.set-notes(root.notes-task, notes.text);
+        }
+        root.notes-dirty = false;
+    }
+
+    status-menu := PopupWindow {
+        x: root.width - 210px;
+        y: 150px;
+        width: 196px;
+        PopupSurface {
+            VerticalLayout {
+                padding: 5px;
+                for lane in App.lane-choices: MenuRow {
+                    text: lane.name;
+                    checked: lane.id == App.task.lane-id;
+                    clicked => { Api.set-lane(App.task.id, lane.id); }
+                }
+            }
+        }
+    }
+
+    kind-menu := PopupWindow {
+        x: root.width - 210px;
+        y: 192px;
+        width: 196px;
+        PopupSurface {
+            VerticalLayout {
+                padding: 5px;
+                for k in [0, 1, 2, 3]: MenuRow {
+                    text: Colors.kind-name(k);
+                    checked: k == App.task.kind;
+                    clicked => { Api.set-kind(App.task.id, k); }
+                }
+            }
+        }
+    }
+
+    priority-menu := PopupWindow {
+        x: root.width - 210px;
+        y: 234px;
+        width: 196px;
+        PopupSurface {
+            VerticalLayout {
+                padding: 5px;
+                for p in [4, 3, 2, 1, 0]: MenuRow {
+                    text: Colors.priority-name(p);
+                    checked: p == App.task.priority;
+                    clicked => { Api.set-priority(App.task.id, p); }
+                }
+            }
+        }
+    }
+
+    labels-menu := PopupWindow {
+        x: root.width - 210px;
+        y: 276px;
+        width: 196px;
+        close-policy: close-on-click-outside;
+        PopupSurface {
+            VerticalLayout {
+                padding: 5px;
+                for label in App.labels: MenuRow {
+                    text: label.name;
+                    dot: label.color;
+                    checked: label.active;
+                    clicked => { Api.toggle-label(App.task.id, label.id); }
+                }
+                if App.labels.length == 0: Text {
+                    text: "  No labels in this project";
+                    color: Theme.text-3;
+                    font-size: 12px;
+                    height: 26px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    module-menu := PopupWindow {
+        x: root.width - 210px;
+        y: 360px;
+        width: 196px;
+        PopupSurface {
+            VerticalLayout {
+                padding: 5px;
+                MenuRow {
+                    text: "No module";
+                    checked: App.task.module-id == "";
+                    clicked => { Api.set-module(App.task.id, ""); }
+                }
+
+                for module in App.modules: MenuRow {
+                    text: module.name;
+                    checked: module.id == App.task.module-id;
+                    clicked => { Api.set-module(App.task.id, module.id); }
+                }
+            }
+        }
+    }
+
+    date-picker := DatePickerPopup {
+        title: "Due date";
+        date: App.task.due != "" ? { year: App.task.due-year, month: App.task.due-month, day: App.task.due-day } : { year: 0, month: 0, day: 0 };
+        accepted(date) => {
+            Api.set-due(App.task.id, date.year, date.month, date.day);
+            self.close();
+        }
+        canceled => { self.close(); }
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        padding-top: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Segmented {
+                options: ["Details", "History"];
+                selected: App.panel-tab;
+                horizontal-stretch: 1;
+                changed-to(i) => { App.panel-tab = i; }
+            }
+
+            IconButton {
+                icon: Icons.x;
+                tint: Theme.accent;
+                tooltip: "Close";
+                y: (parent.height - self.height) / 2;
+                clicked => {
+                    root.save-notes();
+                    Api.close-panel();
+                }
+            }
+        }
+
+        ScrollView {
+            visible: App.panel-tab == 0;
+            max-height: App.panel-tab == 0 ? 100000px : 0px;
+            vertical-stretch: App.panel-tab == 0 ? 1 : 0;
+            VerticalLayout {
+                padding-top: 8px;
+                padding-right: 4px;
+                spacing: 4px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 6px;
+                    ProjectGlyph {
+                        icon: App.task.project-icon;
+                        emoji: App.task.project-emoji;
+                        tint: App.task.project-color;
+                        size: 15px;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: App.task.project;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Icon {
+                        source: Icons.chevron-right;
+                        size: 12px;
+                        tint: Theme.text-3;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: App.task.ref;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    IconButton {
+                        icon: Icons.copy;
+                        size: 22px;
+                        icon-size: 13px;
+                        tooltip: "Copy id and title";
+                        clicked => { Api.copy-text(App.task.ref + " " + App.task.title); }
+                    }
+                }
+
+                title := TextInput {
+                    text: App.task.title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.35);
+                    accepted => {
+                        if self.text != "" && self.text != App.task.title {
+                            Api.rename-task(App.task.id, self.text);
+                        }
+                        self.clear-focus();
+                    }
+                    changed has-focus => {
+                        if !self.has-focus && self.text != "" && self.text != App.task.title {
+                            Api.rename-task(App.task.id, self.text);
+                        }
+                    }
+                }
+
+                Rectangle { height: 12px; }
+
+                PropertyRow {
+                    label: "Status";
+                    icon: Icons.circle-dashed;
+                    ValueButton {
+                        text: App.task.lane-name;
+                        clicked => { status-menu.show(); }
+                        StatusIcon {
+                            status: App.task.status;
+                            size: 13px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+
+                PropertyRow {
+                    label: "Type";
+                    icon: Icons.layout-grid;
+                    ValueButton {
+                        text: Colors.kind-name(App.task.kind);
+                        clicked => { kind-menu.show(); }
+                        KindIcon {
+                            kind: App.task.kind;
+                            size: 15px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+
+                PropertyRow {
+                    label: "Priority";
+                    icon: Icons.sliders-horizontal;
+                    ValueButton {
+                        text: Colors.priority-name(App.task.priority);
+                        placeholder: App.task.priority == 0;
+                        clicked => { priority-menu.show(); }
+                        PriorityIcon {
+                            priority: App.task.priority;
+                            size: 13px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+
+                PropertyRow {
+                    label: "Labels";
+                    icon: Icons.tag;
+                    for label[i] in App.task.labels: LabelChip {
+                        label: label;
+                        visible: i < 2;
+                        width: i < 2 ? self.preferred-width : 0;
+                    }
+                    if App.task.labels.length > 2: Text {
+                        text: "+" + (App.task.labels.length - 2);
+                        color: Theme.text-2;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    IconButton {
+                        icon: Icons.circle-plus;
+                        size: 22px;
+                        tint: Theme.accent;
+                        tooltip: "Labels";
+                        clicked => { labels-menu.show(); }
+                    }
+                }
+
+                PropertyRow {
+                    label: "Due date";
+                    icon: Icons.calendar;
+                    ValueButton {
+                        text: App.task.due == "" ? "None" : App.task.due-label;
+                        placeholder: App.task.due == "";
+                        clicked => { date-picker.show(); }
+                    }
+
+                    if App.task.due != "": IconButton {
+                        icon: Icons.x;
+                        size: 22px;
+                        icon-size: 12px;
+                        tooltip: "No due date";
+                        clicked => { Api.clear-due(App.task.id); }
+                    }
+                }
+
+                PropertyRow {
+                    label: "Module";
+                    icon: Icons.package;
+                    ValueButton {
+                        text: App.task.module-name == "" ? "None" : App.task.module-name;
+                        placeholder: App.task.module-name == "";
+                        clicked => { module-menu.show(); }
+                    }
+                }
+
+                Rectangle { height: 14px; }
+
+                Text {
+                    text: "Notes";
+                    color: Theme.text;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                }
+
+                notes := TextEdit {
+                    min-height: 140px;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    placeholder-text: "Add notes…";
+                    edited => { root.notes-dirty = true; }
+                    changed has-focus => {
+                        if !self.has-focus {
+                            root.save-notes();
+                        }
+                    }
+                }
+
+                Rectangle { height: 14px; }
+
+                Text {
+                    text: "Created  " + App.task.created;
+                    color: Theme.text-2;
+                    font-size: 11.5px;
+                }
+
+                if App.task.updated != "": Text {
+                    text: "Updated  " + App.task.updated;
+                    color: Theme.text-2;
+                    font-size: 11.5px;
+                }
+
+                Rectangle { height: 10px; }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Button {
+                        text: App.task.pinned ? "Unpin" : "Pin";
+                        has-icon: true;
+                        icon: App.task.pinned ? Icons.pin-off : Icons.pin;
+                        clicked => { Api.toggle-pin(0, App.task.id); }
+                    }
+
+                    if !App.task.archived: Button {
+                        text: "Archive";
+                        has-icon: true;
+                        icon: Icons.archive;
+                        clicked => {
+                            root.save-notes();
+                            Api.archive-task(App.task.id);
+                        }
+                    }
+                    if App.task.archived: Button {
+                        text: "Restore";
+                        has-icon: true;
+                        icon: Icons.archive-restore;
+                        clicked => { Api.restore-task(App.task.id); }
+                    }
+                    Button {
+                        text: "Delete";
+                        has-icon: true;
+                        icon: Icons.trash-2;
+                        destructive: true;
+                        clicked => { Api.delete-task(App.task.id); }
+                    }
+                }
+            }
+        }
+
+        if App.panel-tab == 1: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 8px;
+                alignment: start;
+                padding-right: 4px;
+                for change in App.history: ChangeRow {
+                    change: change;
+                }
+                if App.history.length == 0: VerticalLayout {
+                    padding-top: 40px;
+                    spacing: 6px;
+                    Text {
+                        text: "No Changes Yet";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Edits to this work item show here.";
+                        color: Theme.text-2;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+[workspace]
+members = ["core", "app"]
+resolver = "3"
+
+[profile.release]
+codegen-units = 1
+opt-level = 3
+lto = "fat"
+panic = "abort"
+strip = true
+
+# A smaller binary when size matters more than the last bit of speed: cargo build --profile small
+[profile.small]
+inherits = "release"
+opt-level = "s"

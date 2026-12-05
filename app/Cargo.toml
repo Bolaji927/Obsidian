@@ -1,0 +1,22 @@
+[package]
+name = "openboard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "OpenBoard for Linux: a small, native project manager for one person."
+
+[[bin]]
+name = "openboard-app"
+path = "src/main.rs"
+
+[dependencies]
+openboard-core = { path = "../core" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.18"
+
+[build-dependencies]
+slint-build = "1.19"

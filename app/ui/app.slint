@@ -1,0 +1,282 @@
+import "../fonts/JetBrainsMono-Regular.ttf";
+import "../fonts/JetBrainsMono-Medium.ttf";
+import "../fonts/JetBrainsMono-SemiBold.ttf";
+import "../fonts/JetBrainsMono-Bold.ttf";
+import "../fonts/JetBrainsMono-Italic.ttf";
+
+import { Palette } from "std-widgets.slint";
+import { Theme, Colors } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api } from "data.slint";
+import { IconButton } from "components.slint";
+import { Sidebar } from "sidebar.slint";
+import { Drag, CardBody } from "board.slint";
+import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
+import { TaskPanel } from "panel.slint";
+import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, ConfirmDialog, Toast } from "sheets.slint";
+
+export { App, Api, Theme, Drag, Icons }
+
+// The project theme behind everything: a base, the gradient, and grain. Colors glide when the project changes.
+component ThemeBackground inherits Rectangle {
+    // The lighter wash behind the page instead of the full sidebar color.
+    in property <bool> wash: false;
+    property <color> a: Theme.c1;
+    property <color> b: Theme.c2;
+    property <color> c: Theme.c3;
+    property <float> intensity: Theme.intensity;
+    property <bool> is-dark: wash ? Theme.dark : Theme.side-dark;
+    property <float> strength: Theme.tint == 2 ? 0 : wash ? (Theme.tint == 1 ? 0 : intensity * (is-dark ? 0.55 : 0.7) * 0.22) : (0.25 + 0.55 * intensity) * (is-dark ? 0.8 : 1);
+    animate a, b, c { duration: 380ms; easing: ease-in-out; }
+    animate intensity { duration: 380ms; easing: ease-in-out; }
+    background: wash ? transparent : (is-dark ? #212123 : #F6F6F8);
+    Rectangle {
+        background: @linear-gradient(135deg, a 0%, b 50%, c 100%);
+        opacity: strength;
+    }
+
+    if Theme.grain > 0 && strength > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.grain-image;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        opacity: Theme.grain * (is-dark ? 0.08 : 0.14) * (wash ? 0.5 : 1);
+    }
+}
+
+export component MainWindow inherits Window {
+    title: App.project-index >= 0 ? App.project.name + " — OpenBoard" : "OpenBoard";
+    icon: @image-url("../icons/ui/columns-3.svg");
+    min-width: 760px;
+    min-height: 480px;
+    preferred-width: 1320px;
+    preferred-height: 820px;
+    default-font-family: "JetBrains Mono";
+    default-font-size: 13px;
+    background: Theme.window-base;
+    // Cupertino widgets follow the app's light or dark choice, not only the system's.
+    init => {
+        Theme.system-dark = Palette.color-scheme == ColorScheme.dark;
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    property <bool> is-dark: Theme.dark;
+    changed is-dark => {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    property <bool> panel-open: App.selected-task != "";
+    property <length> panel-width: 360px;
+    property <length> frame: Theme.page-frame ? 10px : 0;
+
+    forward-focus: keys;
+
+    ThemeBackground { }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && !event.modifiers.shift && !event.modifiers.alt {
+                if event.text == "k" {
+                    App.search-open = true;
+                    return accept;
+                }
+                if event.text == "n" {
+                    if App.project-index >= 0 {
+                        App.new-task-lane = "";
+                        App.new-task-open = true;
+                    }
+                    return accept;
+                }
+                if event.text == "0" {
+                    Api.go-home();
+                    return accept;
+                }
+                if event.text == "s" || event.text == "\\" {
+                    App.sidebar-visible = !App.sidebar-visible;
+                    return accept;
+                }
+                if event.text == "," {
+                    App.settings-open = true;
+                    return accept;
+                }
+                if event.text == "]" && App.selected-task != "" {
+                    Api.move-lane-step(App.selected-task, 1);
+                    return accept;
+                }
+                if event.text == "[" && App.selected-task != "" {
+                    Api.move-lane-step(App.selected-task, -1);
+                    return accept;
+                }
+                if event.text == Key.Return && App.selected-task != "" {
+                    Api.mark-done(App.selected-task);
+                    return accept;
+                }
+                if event.text == "1" { Api.go-project(0); return accept; }
+                if event.text == "2" { Api.go-project(1); return accept; }
+                if event.text == "3" { Api.go-project(2); return accept; }
+                if event.text == "4" { Api.go-project(3); return accept; }
+                if event.text == "5" { Api.go-project(4); return accept; }
+                if event.text == "6" { Api.go-project(5); return accept; }
+                if event.text == "7" { Api.go-project(6); return accept; }
+                if event.text == "8" { Api.go-project(7); return accept; }
+                if event.text == "9" { Api.go-project(8); return accept; }
+            }
+            if event.modifiers.control && event.modifiers.alt && !event.modifiers.shift {
+                if event.text == Key.RightArrow {
+                    Api.next-project(1);
+                    return accept;
+                }
+                if event.text == Key.LeftArrow {
+                    Api.next-project(-1);
+                    return accept;
+                }
+                if event.text == "e" || event.text == "E" {
+                    Api.export-project();
+                    return accept;
+                }
+                if event.text == "f" || event.text == "F" {
+                    Api.setting-changed("pageFrame", Theme.page-frame ? "false" : "true");
+                    return accept;
+                }
+            }
+            if event.modifiers.control && event.modifiers.shift {
+                if event.text == "E" || event.text == "e" {
+                    Api.export-all();
+                    return accept;
+                }
+                if event.text == "I" || event.text == "i" {
+                    Api.import-data(false);
+                    return accept;
+                }
+                if (event.text == "T" || event.text == "t") && App.project-index >= 0 {
+                    App.theme-open = true;
+                    return accept;
+                }
+                if (event.text == "R" || event.text == "r") && App.selected-task != "" {
+                    App.renaming-task = App.selected-task;
+                    return accept;
+                }
+            }
+            if event.text == Key.Escape {
+                if App.renaming-task != "" {
+                    App.renaming-task = "";
+                } else if App.selected-task != "" {
+                    Api.close-panel();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            padding-right: panel-open ? 0 : frame;
+            padding-top: frame;
+            padding-bottom: frame;
+            padding-left: App.sidebar-visible ? 0 : frame;
+
+            if App.sidebar-visible: Sidebar {
+                width: App.sidebar-width;
+                open-search => { App.search-open = true; }
+                new-task => {
+                    if App.project-index >= 0 {
+                        App.new-task-lane = "";
+                        App.new-task-open = true;
+                    } else if App.space-index >= 0 {
+                        Api.go-project(App.space-index);
+                        App.new-task-lane = "";
+                        App.new-task-open = true;
+                    } else {
+                        App.new-project-open = true;
+                    }
+                }
+                new-project => { App.new-project-open = true; }
+                open-settings => { App.settings-open = true; }
+                open-theme => {
+                    Api.go-project(App.space-index);
+                    App.theme-open = true;
+                }
+            }
+
+            // The page, in a rounded frame on the theme.
+            page := Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.page-frame ? Theme.radius-page : 0;
+                background: Theme.page;
+                clip: true;
+                drop-shadow-blur: Theme.page-frame ? 12px : 0;
+                drop-shadow-color: #00000014;
+
+                if Theme.tint == 0: ThemeBackground {
+                    wash: true;
+                }
+
+                if !App.sidebar-visible: IconButton {
+                    x: 8px;
+                    y: 12px;
+                    icon: Icons.panel-left;
+                    tooltip: "Show sidebar";
+                    clicked => { App.sidebar-visible = true; }
+                }
+
+                if App.project-index == -1: HomePage {
+                    new-project => { App.new-project-open = true; }
+                }
+                if App.project-index >= 0: VerticalLayout {
+                    padding-left: App.sidebar-visible ? 0 : 30px;
+                    PageHeader {
+                        edit-theme => { App.theme-open = true; }
+                    }
+
+                    if App.page == 0: OverviewPage {
+                        vertical-stretch: 1;
+                    }
+                    if App.page == 1: WorkItemsPage {
+                        vertical-stretch: 1;
+                        new-task => {
+                            App.new-task-lane = "";
+                            App.new-task-open = true;
+                        }
+                    }
+                    if App.page == 2: ModulesPage {
+                        vertical-stretch: 1;
+                    }
+                    if App.page == 3: LabelsPage {
+                        vertical-stretch: 1;
+                    }
+                    if App.page == 4: ArchivePage {
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+
+            if panel-open: TaskPanel {
+                width: panel-width;
+            }
+        }
+    }
+
+    // The card under the pointer while it is dragged.
+    if Drag.active: CardBody {
+        x: Drag.x - Drag.grab-x;
+        y: Drag.y - Drag.grab-y;
+        width: Drag.card-width;
+        height: self.preferred-height;
+        card: Drag.card;
+        selected: false;
+        renaming: false;
+        opacity: 0.95;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000040;
+        drop-shadow-offset-y: 8px;
+    }
+
+    if App.search-open: SearchPalette { }
+    if App.new-task-open: NewTaskSheet { }
+    if App.new-project-open: NewProjectSheet { }
+    if App.theme-open: ThemeEditor { }
+    if App.settings-open: SettingsSheet { }
+    if App.confirm-text != "": ConfirmDialog { }
+    if App.toast != "": Toast {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+    }
+}

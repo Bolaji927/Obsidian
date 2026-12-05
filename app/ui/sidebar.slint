@@ -1,0 +1,357 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, PinItem, ProjectItem } from "data.slint";
+import { Icon, ProjectGlyph, IconButton, PopupSurface, MenuRow, MenuSeparator } from "components.slint";
+
+component SidebarRow inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <string> text;
+    in property <string> trailing;
+    in property <color> dot: transparent;
+    in property <bool> selected: false;
+    in property <bool> emphasized: false;
+    callback clicked;
+    height: 30px;
+    border-radius: 7px;
+    background: selected ? Theme.side-selected : touch.has-hover ? Theme.side-hover : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        if dot != transparent: Rectangle {
+            width: 16px;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 4.5px;
+                background: dot;
+            }
+        }
+        if has-icon && dot == transparent: Icon {
+            source: icon;
+            size: 16px;
+            tint: Theme.side-text-2;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: Theme.side-text;
+            font-size: 13px;
+            font-weight: emphasized || selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if trailing != "": Text {
+            text: trailing;
+            color: Theme.side-text-2;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component SectionHeader inherits Rectangle {
+    in property <string> text;
+    in property <bool> folded;
+    callback toggled;
+    height: 26px;
+    accessible-role: button;
+    accessible-label: text;
+    TouchArea {
+        clicked => { root.toggled(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-top: 6px;
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.text;
+            color: Theme.side-text-2;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        Icon {
+            source: folded ? Icons.chevron-right : Icons.chevron-down;
+            size: 11px;
+            tint: Theme.side-text-2;
+            y: (parent.height - self.height) / 2 + 3px;
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    callback open-search();
+    callback new-task();
+    callback new-project();
+    callback open-settings();
+    callback open-theme();
+
+    property <bool> pins-folded: App.fold-pins;
+    property <bool> modules-folded: App.fold-modules;
+    property <bool> labels-folded: App.fold-labels;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 12px;
+        padding-bottom: 8px;
+        spacing: 2px;
+
+        // App header
+        HorizontalLayout {
+            height: 36px;
+            padding-left: 8px;
+            spacing: 9px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                background: Theme.side-dark ? #FFFFFF : #1C1C1E;
+                Image {
+                    source: Icons.columns-3;
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.side-dark ? #1C1C1E : #FFFFFF;
+                }
+            }
+
+            Text {
+                text: "OpenBoard";
+                color: Theme.side-text;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            IconButton {
+                icon: Icons.panel-left;
+                tint: Theme.side-text-2;
+                tooltip: "Hide sidebar";
+                y: (parent.height - self.height) / 2;
+                clicked => { App.sidebar-visible = false; }
+            }
+        }
+
+        Rectangle { height: 6px; }
+
+        SidebarRow {
+            icon: Icons.square-pen;
+            text: "New work item";
+            trailing: "Ctrl N";
+            clicked => { root.new-task(); }
+        }
+
+        SidebarRow {
+            icon: Icons.search;
+            text: "Search";
+            trailing: "Ctrl K";
+            clicked => { root.open-search(); }
+        }
+
+        Rectangle { height: 8px; }
+
+        SidebarRow {
+            icon: Icons.house;
+            text: "Home";
+            selected: App.project-index == -1;
+            clicked => { Api.go-home(); }
+        }
+
+        Rectangle { height: 8px; }
+
+        side-scroll := Flickable {
+            vertical-stretch: 1;
+            viewport-width: self.width;
+            viewport-height: max(self.height, side-content.preferred-height);
+            side-content := VerticalLayout {
+                width: side-scroll.width;
+                spacing: 2px;
+                alignment: start;
+                if App.space-index >= 0: HorizontalLayout {
+                    height: 34px;
+                    padding-left: 8px;
+                    spacing: 8px;
+                    ProjectGlyph {
+                        icon: App.space.icon;
+                        emoji: App.space.emoji;
+                        tint: Theme.side-text;
+                        size: 18px;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: App.space.name;
+                        color: Theme.side-text;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+
+                    IconButton {
+                        icon: Icons.palette;
+                        tint: Theme.side-text-2;
+                        tooltip: "Edit theme";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-theme(); }
+                    }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.layout-grid;
+                    text: "Overview";
+                    selected: App.project-index >= 0 && App.page == 0;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(0); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.layers;
+                    text: "Work items";
+                    selected: App.project-index >= 0 && App.page == 1;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(1); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.package;
+                    text: "Modules";
+                    selected: App.project-index >= 0 && App.page == 2;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(2); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.tag;
+                    text: "Labels";
+                    selected: App.project-index >= 0 && App.page == 3;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(3); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.archive;
+                    text: "Archive";
+                    selected: App.project-index >= 0 && App.page == 4;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(4); }
+                }
+
+                if App.space-pins.length > 0: SectionHeader {
+                    text: "Pinned";
+                    folded: pins-folded;
+                    toggled => { Api.toggle-fold("pinned"); }
+                }
+                if !pins-folded: VerticalLayout {
+                    spacing: 2px;
+                    for pin in App.space-pins: SidebarRow {
+                        icon: pin.kind == 0 ? Icons.square-check : Icons.package;
+                        text: pin.title;
+                        trailing: pin.detail;
+                        selected: pin.kind == 0 ? App.selected-task == pin.item-id : (App.project-index >= 0 && App.page == 1 && App.filter-module == pin.item-id);
+                        clicked => {
+                            if pin.kind == 0 {
+                                Api.open-task(App.space.id, pin.item-id);
+                            } else {
+                                Api.go-project(App.space-index);
+                                Api.filter-by-module(pin.item-id);
+                            }
+                        }
+                    }
+                }
+
+                if App.space-modules.length > 0: SectionHeader {
+                    text: "Modules";
+                    folded: modules-folded;
+                    toggled => { Api.toggle-fold("modules"); }
+                }
+                if !modules-folded: VerticalLayout {
+                    spacing: 2px;
+                    for module in App.space-modules: SidebarRow {
+                        icon: Icons.package;
+                        text: module.name;
+                        selected: App.project-index >= 0 && App.page == 1 && App.filter-module == module.id;
+                        clicked => {
+                            Api.go-project(App.space-index);
+                            Api.filter-by-module(module.id);
+                        }
+                    }
+                }
+
+                if App.space-labels.length > 0: SectionHeader {
+                    text: "Labels";
+                    folded: labels-folded;
+                    toggled => { Api.toggle-fold("labels"); }
+                }
+                if !labels-folded: VerticalLayout {
+                    spacing: 2px;
+                    for label in App.space-labels: SidebarRow {
+                        dot: label.color;
+                        text: label.name;
+                        selected: App.project-index >= 0 && App.page == 1 && App.filter-label == label.id;
+                        clicked => {
+                            Api.go-project(App.space-index);
+                            Api.filter-by-label(label.id);
+                        }
+                    }
+                }
+            }
+        }
+
+        // The project bar: settings, one icon per project, and a new project.
+        HorizontalLayout {
+            height: 34px;
+            spacing: 2px;
+            padding-left: 2px;
+            IconButton {
+                icon: Icons.settings;
+                tint: Theme.accent;
+                tooltip: "Settings";
+                y: (parent.height - self.height) / 2;
+                clicked => { root.open-settings(); }
+            }
+
+            Rectangle { width: 8px; }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: start;
+                for project[index] in App.projects: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: index == App.space-index ? Theme.side-selected : bar-touch.has-hover ? Theme.side-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: project.name;
+                    bar-touch := TouchArea {
+                        clicked => { Api.go-project(index); }
+                    }
+
+                    ProjectGlyph {
+                        icon: project.icon;
+                        emoji: project.emoji;
+                        tint: index == App.space-index ? project.color : Theme.side-text-2;
+                        size: 16px;
+                    }
+                }
+            }
+
+            IconButton {
+                icon: Icons.plus;
+                tint: Theme.accent;
+                tooltip: "New project";
+                y: (parent.height - self.height) / 2;
+                clicked => { root.new-project(); }
+            }
+        }
+    }
+}

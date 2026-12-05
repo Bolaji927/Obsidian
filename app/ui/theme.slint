@@ -1,0 +1,147 @@
+// Every color, size and font choice the app makes lives here, so a new look is an edit to this
+// file rather than to each screen.
+
+export global Theme {
+    // 0 system, 1 light, 2 dark
+    in-out property <int> appearance: 0;
+    in-out property <bool> system-dark: false;
+    out property <bool> dark: appearance == 2 || (appearance == 0 && system-dark);
+    in-out property <color> accent: #0A84FF;
+
+    // The selected project's theme: up to three gradient stops, a light, dark or system sidebar,
+    // how strongly it tints, and grain.
+    in-out property <color> c1: #8E8E93;
+    in-out property <color> c2: #8E8E93;
+    in-out property <color> c3: #8E8E93;
+    in-out property <int> mode: 0;
+    in-out property <float> intensity: 0.5;
+    in-out property <float> grain: 0;
+    in-out property <image> grain-image;
+    // 0 sidebar and window, 1 sidebar only, 2 off
+    in-out property <int> tint: 0;
+
+    // The sidebar can be light or dark on its own, per project.
+    out property <bool> side-dark: tint == 2 ? dark : (mode == 2 || (mode == 0 && dark));
+
+    // Settings
+    in-out property <bool> compact: false;
+    in-out property <bool> glass-cards: true;
+    in-out property <bool> page-frame: true;
+    in-out property <bool> show-id: true;
+    in-out property <bool> show-priority: true;
+    in-out property <bool> show-due: true;
+    in-out property <bool> show-labels: true;
+    in-out property <bool> show-module: true;
+
+    // Text
+    out property <color> text: dark ? #F2F2F7 : #1C1C1E;
+    out property <color> text-2: dark ? #EBEBF5A6 : #3C3C43A6;
+    out property <color> text-3: dark ? #EBEBF561 : #3C3C4361;
+    out property <color> side-text: side-dark ? #F2F2F7 : #1C1C1E;
+    out property <color> side-text-2: side-dark ? #EBEBF59E : #3C3C43A0;
+    out property <color> side-hover: side-dark ? #FFFFFF14 : #0000000D;
+    out property <color> side-selected: side-dark ? #FFFFFF26 : #FFFFFF8C;
+
+    // Surfaces
+    out property <color> window-base: dark ? #1C1C1E : #ECECF0;
+    out property <color> page: dark ? #1E1E20F0 : #FAFAFCE6;
+    out property <color> page-solid: dark ? #1E1E20 : #FAFAFC;
+    out property <color> lane: dark ? #FFFFFF0A : #0000000A;
+    out property <color> card: glass-cards ? (dark ? #2C2C2EE6 : #FFFFFFE0) : (dark ? #2C2C2E : #FFFFFF);
+    out property <color> card-border: dark ? #FFFFFF14 : #0000000F;
+    out property <color> chip: dark ? #FFFFFF0D : #FFFFFF99;
+    out property <color> chip-border: dark ? #FFFFFF1F : #0000001A;
+    out property <color> separator: dark ? #FFFFFF1A : #00000014;
+    out property <color> hover: dark ? #FFFFFF0F : #0000000A;
+    out property <color> pressed: dark ? #FFFFFF1A : #00000014;
+    out property <color> control: dark ? #FFFFFF1A : #FFFFFFB3;
+    out property <color> control-border: dark ? #FFFFFF1F : #00000017;
+    out property <color> popup: dark ? #2A2A2CF7 : #FCFCFEF7;
+    out property <color> scrim: dark ? #00000080 : #00000033;
+    out property <color> field: dark ? #FFFFFF12 : #FFFFFF;
+
+    // Apple's system colors, which project and label colors are named after.
+    out property <color> indigo: dark ? #5E5CE6 : #5856D6;
+    out property <color> blue: dark ? #0A84FF : #007AFF;
+    out property <color> teal: dark ? #40C8E0 : #30B0C7;
+    out property <color> green: dark ? #30D158 : #34C759;
+    out property <color> yellow: dark ? #FFD60A : #FFCC00;
+    out property <color> orange: dark ? #FF9F0A : #FF9500;
+    out property <color> red: dark ? #FF453A : #FF3B30;
+    out property <color> pink: dark ? #FF375F : #FF2D55;
+    out property <color> purple: dark ? #BF5AF2 : #AF52DE;
+    out property <color> gray: #8E8E93;
+
+    // Sizes
+    out property <length> radius-page: 12px;
+    out property <length> radius-card: 10px;
+    out property <length> radius-control: 7px;
+    out property <length> card-padding: compact ? 8px : 11px;
+    out property <length> font-small: 11px;
+    out property <length> font-body: 13px;
+    out property <length> font-title: 15px;
+    out property <length> font-large: 26px;
+}
+
+export global Colors {
+    pure public function token(name: string) -> color {
+        if name == "indigo" { return Theme.indigo; }
+        if name == "blue" { return Theme.blue; }
+        if name == "teal" { return Theme.teal; }
+        if name == "green" { return Theme.green; }
+        if name == "yellow" { return Theme.yellow; }
+        if name == "orange" { return Theme.orange; }
+        if name == "red" { return Theme.red; }
+        if name == "pink" { return Theme.pink; }
+        if name == "purple" { return Theme.purple; }
+        return Theme.gray;
+    }
+
+    pure public function kind(kind: int) -> color {
+        if kind == 1 { return Theme.indigo; }
+        if kind == 2 { return Theme.green; }
+        if kind == 3 { return Theme.red; }
+        return Theme.blue;
+    }
+
+    pure public function kind-name(kind: int) -> string {
+        if kind == 1 { return "Feature"; }
+        if kind == 2 { return "Improvement"; }
+        if kind == 3 { return "Bug"; }
+        return "Task";
+    }
+
+    pure public function priority-name(priority: int) -> string {
+        if priority == 4 { return "Urgent"; }
+        if priority == 3 { return "High"; }
+        if priority == 2 { return "Medium"; }
+        if priority == 1 { return "Low"; }
+        return "No priority";
+    }
+
+    pure public function priority(priority: int) -> color {
+        if priority == 4 { return Theme.red; }
+        if priority == 3 { return Theme.orange; }
+        if priority == 2 { return Theme.yellow; }
+        if priority == 1 { return Theme.blue; }
+        return Theme.text-3;
+    }
+
+    pure public function status-name(status: int) -> string {
+        if status == 0 { return "Backlog"; }
+        if status == 1 { return "To Do"; }
+        if status == 2 { return "In Progress"; }
+        return "Done";
+    }
+
+    pure public function status(status: int) -> color {
+        if status == 0 { return Theme.text-3; }
+        if status == 1 { return Theme.text-2; }
+        if status == 2 { return Theme.orange; }
+        return Theme.indigo;
+    }
+}
+
+export global Tokens {
+    out property <[string]> names: ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "gray"];
+}

@@ -1,0 +1,31 @@
+[package]
+name = "openboard-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+name = "openboard_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "openboard"
+path = "src/bin/openboard.rs"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+# macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
+# compiling its own copy, about 1 MB less. Elsewhere (CI on Linux) SQLite is built in.
+rusqlite = "0.43"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = { version = "0.32", features = ["cli"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }

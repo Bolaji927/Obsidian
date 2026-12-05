@@ -1,0 +1,631 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Colors } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, CardItem, LaneItem } from "data.slint";
+import { Icon, Chip, LabelChip, TextChip, DueChip, KindIcon, PriorityIcon, StatusIcon, IconButton, InlineField, PopupSurface, MenuRow, MenuSeparator, EmptyText } from "components.slint";
+
+// The card being dragged, where the pointer is, and where the card would land.
+export global Drag {
+    in-out property <bool> active;
+    in-out property <string> task-id;
+    in-out property <CardItem> card;
+    in-out property <string> from-lane;
+    in-out property <int> from-index;
+    // Pointer, in window coordinates.
+    in-out property <length> x;
+    in-out property <length> y;
+    // Where the card was grabbed, from its top left.
+    in-out property <length> grab-x;
+    in-out property <length> grab-y;
+    in-out property <length> card-width;
+    in-out property <length> card-height;
+    // The lane under the pointer and the slot among its cards, counting the dragged card's own place.
+    in-out property <string> lane;
+    in-out property <int> slot: -1;
+}
+
+// What a card shows. Used on the board and for the card under the pointer while dragging.
+export component CardBody inherits Rectangle {
+    in property <CardItem> card;
+    in property <bool> selected;
+    in property <bool> renaming;
+    callback rename-done(string);
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.accent : Theme.card-border;
+    drop-shadow-blur: 3px;
+    drop-shadow-color: #0000000F;
+    drop-shadow-offset-y: 1px;
+
+    VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.compact ? 5px : 7px;
+        if Theme.show-id: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            KindIcon {
+                kind: card.kind;
+                size: 16px;
+            }
+
+            Text {
+                text: card.ref;
+                color: Theme.text-3;
+                font-size: 11.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+        if !renaming: Text {
+            text: card.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+        if renaming: field := InlineField {
+            text: card.title;
+            font-size: 13px;
+            init => { self.start-editing(); }
+            accepted(text) => { root.rename-done(text); }
+            cancelled => { root.rename-done(card.title); }
+        }
+        if (Theme.show-priority && card.priority > 0) || (Theme.show-labels && card.labels.length > 0) || (Theme.show-module && card.module != ""): HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            if Theme.show-priority && card.priority > 0: Chip {
+                PriorityIcon {
+                    priority: card.priority;
+                    size: 12px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            if Theme.show-labels: HorizontalLayout {
+                spacing: 4px;
+                for label[i] in card.labels: LabelChip {
+                    label: label;
+                    visible: i < 2;
+                    width: i < 2 ? self.preferred-width : 0;
+                }
+            }
+            if Theme.show-labels && card.labels.length > 2: Chip {
+                Text {
+                    text: "+" + (card.labels.length - 2);
+                    color: Theme.text-3;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+            if Theme.show-module && card.module != "": TextChip {
+                icon: Icons.package;
+                text: card.module;
+                max-width: 120px;
+            }
+        }
+        if Theme.show-due && card.due != "": HorizontalLayout {
+            alignment: start;
+            DueChip {
+                text: card.due;
+                tone: card.due-tone;
+            }
+        }
+    }
+}
+
+// A card on the board: click to open, double-click to rename, drag to another lane or place.
+component BoardCard inherits Rectangle {
+    in property <CardItem> card;
+    in property <string> lane-id;
+    in property <int> index;
+    property <bool> dragged: Drag.active && Drag.task-id == card.id;
+    property <bool> moved-away: false;
+    // The slot this card offers the dragged one: before it in its top half, after it in its bottom half.
+    property <bool> over: Drag.active && !dragged && Drag.x >= self.absolute-position.x && Drag.x < self.absolute-position.x + self.width && Drag.y >= self.absolute-position.y && Drag.y < self.absolute-position.y + self.height;
+    property <int> offer: !over ? -1 : (Drag.y - self.absolute-position.y < self.height / 2 ? index : index + 1);
+    changed offer => {
+        if offer >= 0 {
+            Drag.lane = lane-id;
+            Drag.slot = offer;
+        }
+    }
+    // The dragged card folds away; the gap the lane opens stands in for it.
+    height: dragged ? 0 : body.preferred-height;
+    clip: true;
+    accessible-role: list-item;
+    accessible-label: card.ref + " " + card.title;
+    accessible-action-default => { Api.select-task(card.id); }
+
+    body := CardBody {
+        y: 0;
+        width: parent.width;
+        height: self.preferred-height;
+        card: card;
+        selected: App.selected-task == card.id;
+        renaming: App.renaming-task == card.id;
+        rename-done(text) => {
+            App.renaming-task = "";
+            if text != card.title && text != "" {
+                Api.rename-task(card.id, text);
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: App.renaming-task != card.id;
+        mouse-cursor: Drag.active ? MouseCursor.grabbing : MouseCursor.default;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.moved-away = false;
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && Drag.active && Drag.task-id == card.id {
+                Api.drop-task(card.id, Drag.lane, Drag.slot);
+                Drag.active = false;
+                Drag.slot = -1;
+            }
+        }
+        moved => {
+            if self.pressed && !Drag.active && !root.moved-away {
+                if abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px {
+                    root.moved-away = true;
+                    Drag.card = card;
+                    Drag.task-id = card.id;
+                    Drag.from-lane = lane-id;
+                    Drag.from-index = index;
+                    Drag.lane = lane-id;
+                    Drag.slot = index;
+                    Drag.grab-x = self.pressed-x;
+                    Drag.grab-y = self.pressed-y;
+                    Drag.card-width = root.width;
+                    Drag.card-height = root.height;
+                    Drag.x = root.absolute-position.x + self.mouse-x;
+                    Drag.y = root.absolute-position.y + self.mouse-y;
+                    Drag.active = true;
+                }
+            } else if Drag.active && Drag.task-id == card.id {
+                Drag.x = root.absolute-position.x + self.mouse-x;
+                Drag.y = root.absolute-position.y + self.mouse-y;
+            }
+        }
+        clicked => {
+            if !root.moved-away {
+                Api.select-task(card.id);
+            }
+        }
+        double-clicked => {
+            App.renaming-task = card.id;
+        }
+    }
+}
+
+// The room a lane makes for the dragged card.
+component DropGap inherits Rectangle {
+    in property <bool> open;
+    height: open ? Drag.card-height + 8px : 0;
+    animate height { duration: 160ms; easing: ease-out; }
+    Rectangle {
+        y: 0;
+        height: max(0, parent.height - 8px);
+        border-radius: Theme.radius-card;
+        background: Theme.accent.with-alpha(0.08);
+        border-width: 1.5px;
+        border-color: Theme.accent.with-alpha(0.35);
+        visible: parent.height > 12px;
+    }
+}
+
+component LaneMenu inherits PopupWindow {
+    in property <LaneItem> lane;
+    callback rename();
+    width: 190px;
+    PopupSurface {
+        VerticalLayout {
+            padding: 5px;
+            MenuRow {
+                text: "Rename lane";
+                has-icon: true;
+                icon: Icons.pencil;
+                clicked => { root.rename(); }
+            }
+
+            MenuRow {
+                text: "Add work item";
+                has-icon: true;
+                icon: Icons.plus;
+                clicked => {
+                    App.new-task-lane = lane.id;
+                    App.new-task-open = true;
+                }
+            }
+
+            if lane.status != 0: MenuSeparator { }
+            if lane.status != 0: MenuRow {
+                text: "Delete lane";
+                has-icon: true;
+                icon: Icons.trash-2;
+                destructive: true;
+                clicked => { Api.delete-lane(lane.id); }
+            }
+        }
+    }
+}
+
+component Lane inherits Rectangle {
+    in property <LaneItem> lane;
+    property <bool> adding: false;
+    property <bool> renaming: false;
+    // Below the last card: the slot after it.
+    property <bool> over-tail: Drag.active && Drag.x >= self.absolute-position.x && Drag.x < self.absolute-position.x + self.width && Drag.y >= cards.absolute-position.y + cards.preferred-height && Drag.y < self.absolute-position.y + self.height;
+    changed over-tail => {
+        if over-tail {
+            Drag.lane = lane.id;
+            Drag.slot = lane.cards.length;
+        }
+    }
+    width: 300px;
+    border-radius: 12px;
+    background: Theme.lane;
+
+    menu := LaneMenu {
+        x: parent.width - 196px;
+        y: 40px;
+        lane: lane;
+        rename => { root.renaming = true; }
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 32px;
+            padding-left: 6px;
+            spacing: 8px;
+            StatusIcon {
+                status: lane.status;
+                y: (parent.height - self.height) / 2;
+            }
+
+            if !renaming: Text {
+                text: lane.name;
+                color: Theme.text;
+                font-size: 13.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if renaming: InlineField {
+                text: lane.name;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                init => { self.start-editing(); }
+                accepted(text) => {
+                    root.renaming = false;
+                    Api.rename-lane(lane.id, text);
+                }
+                cancelled => { root.renaming = false; }
+            }
+            if !renaming: Rectangle {
+                width: count.preferred-width + 12px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: Theme.hover;
+                count := Text {
+                    text: lane.count;
+                    color: Theme.text-2;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+
+            IconButton {
+                icon: Icons.plus;
+                tooltip: "New task in " + lane.name;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.adding = true; }
+            }
+
+            IconButton {
+                icon: Icons.ellipsis;
+                tooltip: "Lane options";
+                y: (parent.height - self.height) / 2;
+                clicked => { menu.show(); }
+            }
+        }
+
+        // Scrolls with the wheel or touchpad, with no scroll bar over the cards.
+        lane-scroll := Flickable {
+            vertical-stretch: 1;
+            viewport-width: self.width;
+            viewport-height: max(self.height, cards.preferred-height);
+            cards := VerticalLayout {
+                width: lane-scroll.width;
+                alignment: start;
+                spacing: 0;
+                if adding: VerticalLayout {
+                    padding-bottom: 8px;
+                    InlineField {
+                        placeholder: "Task title, then Enter";
+                        init => { self.start-editing(); }
+                        accepted(text) => {
+                            if text != "" {
+                                Api.create-task(lane.id, text);
+                                self.text = "";
+                            } else {
+                                root.adding = false;
+                            }
+                        }
+                        cancelled => { root.adding = false; }
+                    }
+                }
+                for card[i] in lane.cards: VerticalLayout {
+                    DropGap {
+                        open: Drag.active && Drag.lane == lane.id && Drag.slot == i;
+                    }
+
+                    BoardCard {
+                        card: card;
+                        lane-id: lane.id;
+                        index: i;
+                    }
+
+                    Rectangle {
+                        height: Drag.active && Drag.task-id == card.id ? 0 : 8px;
+                    }
+                }
+                DropGap {
+                    open: Drag.active && Drag.lane == lane.id && Drag.slot >= lane.cards.length;
+                }
+
+                Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: new-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "New task";
+                    new-touch := TouchArea {
+                        clicked => { root.adding = true; }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        spacing: 8px;
+                        Icon {
+                            source: Icons.plus;
+                            size: 14px;
+                            tint: Theme.text-3;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        Text {
+                            text: "New task";
+                            color: Theme.text-3;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Board inherits Rectangle {
+    property <bool> adding-lane: false;
+    ScrollView {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+            alignment: start;
+            for lane in App.lanes: Lane {
+                lane: lane;
+            }
+            VerticalLayout {
+                alignment: start;
+                width: 200px;
+                if !adding-lane: Rectangle {
+                    height: 36px;
+                    border-radius: 10px;
+                    background: add-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Add lane";
+                    add-touch := TouchArea {
+                        clicked => { root.adding-lane = true; }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        spacing: 8px;
+                        Icon {
+                            source: Icons.plus;
+                            size: 14px;
+                            tint: Theme.text-3;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        Text {
+                            text: "Add lane";
+                            color: Theme.text-3;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if adding-lane: InlineField {
+                    placeholder: "Lane name";
+                    init => { self.start-editing(); }
+                    accepted(text) => {
+                        root.adding-lane = false;
+                        if text != "" {
+                            Api.add-lane(text);
+                        }
+                    }
+                    cancelled => { root.adding-lane = false; }
+                }
+            }
+        }
+    }
+}
+
+// One row of a task list: Home, the List layout, Overview and the archive.
+export component TaskRow inherits Rectangle {
+    in property <CardItem> card;
+    in property <bool> show-project: false;
+    in property <bool> show-chips: true;
+    in property <bool> selected: App.selected-task == card.id;
+    callback clicked;
+    height: 32px;
+    border-radius: 7px;
+    background: selected ? Theme.accent.with-alpha(0.14) : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: card.ref + " " + card.title;
+    accessible-action-default => { clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { App.renaming-task = card.id; }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        KindIcon {
+            kind: card.kind;
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: card.ref;
+            color: Theme.text-3;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            min-width: 64px;
+        }
+
+        if App.renaming-task != card.id: Text {
+            text: card.title;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if App.renaming-task == card.id: InlineField {
+            text: card.title;
+            horizontal-stretch: 1;
+            y: (parent.height - self.height) / 2;
+            init => { self.start-editing(); }
+            accepted(text) => {
+                App.renaming-task = "";
+                if text != "" && text != card.title {
+                    Api.rename-task(card.id, text);
+                }
+            }
+            cancelled => { App.renaming-task = ""; }
+        }
+        if show-chips: HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            if show-project: TextChip {
+                icon: card.project-icon;
+                icon-color: card.project-color;
+                text: card.project;
+                max-width: 160px;
+            }
+            if Theme.show-module && card.module != "": TextChip {
+                icon: Icons.package;
+                text: card.module;
+                max-width: 120px;
+            }
+            for label[i] in card.labels: LabelChip {
+                label: label;
+                visible: i < 2;
+                width: i < 2 ? self.preferred-width : 0;
+            }
+            if card.due != "": DueChip {
+                text: card.due;
+                tone: card.due-tone;
+            }
+            if card.priority > 0: Chip {
+                PriorityIcon {
+                    priority: card.priority;
+                    size: 12px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+    }
+}
+
+export component ListLayout inherits Rectangle {
+    ScrollView {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 4px;
+            alignment: start;
+            for lane in App.lanes: VerticalLayout {
+                spacing: 2px;
+                padding-bottom: 10px;
+                HorizontalLayout {
+                    height: 32px;
+                    padding-left: 8px;
+                    spacing: 8px;
+                    StatusIcon {
+                        status: lane.status;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        text: lane.name;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: lane.count;
+                        color: Theme.text-3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    IconButton {
+                        icon: Icons.plus;
+                        tooltip: "New task in " + lane.name;
+                        y: (parent.height - self.height) / 2;
+                        clicked => {
+                            App.new-task-lane = lane.id;
+                            App.new-task-open = true;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.separator;
+                }
+
+                for card in lane.cards: TaskRow {
+                    card: card;
+                    clicked => { Api.select-task(card.id); }
+                }
+                if lane.cards.length == 0: HorizontalLayout {
+                    padding-left: 34px;
+                    height: 28px;
+                    EmptyText {
+                        text: "No tasks";
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,319 @@
+// The data the Rust side hands the UI, and the callbacks the UI sends back.
+// Rust (src/main.rs) fills `App` from the core store; components only read it and call `Api`.
+
+export struct LabelItem {
+    id: string,
+    name: string,
+    color: color,
+    total: int,
+    done: int,
+    active: bool,
+}
+
+export struct ModuleItem {
+    id: string,
+    name: string,
+    description: string,
+    total: int,
+    done: int,
+    pinned: bool,
+    active: bool,
+}
+
+export struct ProjectItem {
+    id: string,
+    name: string,
+    key: string,
+    notes: string,
+    icon: image,
+    icon-name: string,
+    emoji: string,
+    color: color,
+    color-token: string,
+    c1: color,
+    c2: color,
+    c3: color,
+    color-count: int,
+    // 0 auto, 1 light, 2 dark
+    mode: int,
+    intensity: float,
+    grain: float,
+    open: int,
+    total: int,
+    done: int,
+    archived: bool,
+}
+
+// kind: 0 task, 1 cycle, 2 module
+export struct PinItem {
+    id: string,
+    kind: int,
+    item-id: string,
+    title: string,
+    detail: string,
+}
+
+// kind: 0 task, 1 feature, 2 improvement, 3 bug
+// priority: 0 none, 1 low, 2 medium, 3 high, 4 urgent
+// status: 0 backlog, 1 todo, 2 doing, 3 done
+// due-tone: 0 none, 1 normal, 2 today or soon, 3 overdue
+export struct CardItem {
+    id: string,
+    ref: string,
+    title: string,
+    kind: int,
+    priority: int,
+    status: int,
+    labels: [LabelItem],
+    module: string,
+    due: string,
+    due-tone: int,
+    project: string,
+    project-icon: image,
+    project-emoji: string,
+    project-color: color,
+    lane: string,
+    note: string,
+}
+
+export struct LaneItem {
+    id: string,
+    name: string,
+    status: int,
+    count: int,
+    cards: [CardItem],
+}
+
+// kind: 0 change with old and new, 1 created, 2 a bare event (archived, restored)
+export struct ChangeItem {
+    field: string,
+    title: string,
+    when: string,
+    old: string,
+    new: string,
+    kind: int,
+}
+
+export struct Choice {
+    id: string,
+    name: string,
+    color: color,
+    checked: bool,
+}
+
+export struct TaskDetail {
+    id: string,
+    ref: string,
+    title: string,
+    notes: string,
+    kind: int,
+    priority: int,
+    status: int,
+    lane-id: string,
+    lane-name: string,
+    due: string,
+    due-label: string,
+    due-year: int,
+    due-month: int,
+    due-day: int,
+    module-id: string,
+    module-name: string,
+    labels: [LabelItem],
+    created: string,
+    updated: string,
+    project: string,
+    project-icon: image,
+    project-emoji: string,
+    project-color: color,
+    pinned: bool,
+    archived: bool,
+}
+
+// kind: 0 task, 1 project, 2 module, 3 label, 4 command
+export struct SearchHit {
+    kind: int,
+    id: string,
+    title: string,
+    detail: string,
+    task-kind: int,
+    icon: image,
+    emoji: string,
+    color: color,
+}
+
+export struct LaneChoice {
+    id: string,
+    name: string,
+    status: int,
+}
+
+export struct IconChoice {
+    name: string,
+    icon: image,
+}
+
+export global App {
+    // Navigation. project-index -1 is Home.
+    in-out property <[ProjectItem]> projects;
+    in-out property <int> project-index: -1;
+    in-out property <ProjectItem> project;
+    // The project the sidebar shows; kept while Home is open.
+    in-out property <int> space-index: -1;
+    in-out property <ProjectItem> space;
+    // 0 overview, 1 work items, 2 modules, 3 labels, 4 archive
+    in-out property <int> page: 1;
+    in-out property <bool> sidebar-visible: true;
+    in-out property <length> sidebar-width: 264px;
+
+    // The selected project's board.
+    in-out property <[LaneItem]> lanes;
+    in-out property <[LaneChoice]> lane-choices;
+    in-out property <[LabelItem]> labels;
+    in-out property <[ModuleItem]> modules;
+    in-out property <[PinItem]> pins;
+    in-out property <[CardItem]> archived;
+    in-out property <int> task-count;
+    in-out property <int> done-count;
+    // Sidebar pins, modules, labels: of the space project.
+    in-out property <[PinItem]> space-pins;
+    in-out property <[ModuleItem]> space-modules;
+    in-out property <[LabelItem]> space-labels;
+    in-out property <bool> fold-pins;
+    in-out property <bool> fold-modules;
+    in-out property <bool> fold-labels;
+
+    // 0 kanban, 1 list
+    in-out property <int> layout: 0;
+    in-out property <string> filter-module;
+    in-out property <string> filter-module-name;
+    in-out property <string> filter-label;
+    in-out property <string> filter-label-name;
+    in-out property <[bool]> filter-priority: [false, false, false, false, false];
+    in-out property <[bool]> filter-kind: [false, false, false, false];
+    in-out property <bool> filtering: false;
+
+    // The task panel.
+    in-out property <string> selected-task;
+    in-out property <TaskDetail> task;
+    in-out property <[ChangeItem]> history;
+    in-out property <int> panel-tab: 0;
+    in-out property <string> renaming-task;
+
+    // Home.
+    in-out property <string> greeting;
+    in-out property <string> today;
+    in-out property <[CardItem]> overdue;
+    in-out property <[CardItem]> due-week;
+    in-out property <[CardItem]> in-progress;
+
+    // Search palette.
+    in-out property <bool> search-open: false;
+    in-out property <[SearchHit]> search-results;
+    in-out property <int> search-index: 0;
+
+    // Sheets.
+    in-out property <bool> new-task-open: false;
+    in-out property <string> new-task-lane;
+    in-out property <bool> new-project-open: false;
+    in-out property <bool> settings-open: false;
+    in-out property <bool> theme-open: false;
+    in-out property <string> confirm-text;
+    in-out property <string> confirm-action;
+    in-out property <string> toast;
+    in-out property <string> data-path;
+    in-out property <string> last-backup;
+    in-out property <string> version;
+    in-out property <[IconChoice]> icon-choices;
+    in-out property <bool> auto-backup: true;
+    in-out property <bool> new-task-top: false;
+    in-out property <int> accent-index: 2;
+}
+
+export global Api {
+    // Navigation
+    callback go-home();
+    callback go-project(int);
+    callback go-page(int);
+    callback next-project(int);
+    callback set-layout(int);
+    callback toggle-fold(string);
+
+    // Filters
+    callback filter-by-module(string);
+    callback filter-by-label(string);
+    callback toggle-priority-filter(int);
+    callback toggle-kind-filter(int);
+    callback clear-filters();
+
+    // Tasks
+    callback select-task(string);
+    callback open-task(string, string);
+    callback close-panel();
+    callback create-task(string, string);
+    callback create-task-full(string, string, string, int, int);
+    callback drop-task(string, string, int);
+    callback rename-task(string, string);
+    callback set-notes(string, string);
+    callback set-kind(string, int);
+    callback set-priority(string, int);
+    callback set-lane(string, string);
+    callback move-lane-step(string, int);
+    callback mark-done(string);
+    callback toggle-label(string, string);
+    callback set-due(string, int, int, int);
+    callback clear-due(string);
+    callback set-module(string, string);
+    callback archive-task(string);
+    callback restore-task(string);
+    callback delete-task(string);
+    callback toggle-pin(int, string);
+    callback copy-text(string);
+
+    // Lanes
+    callback add-lane(string);
+    callback rename-lane(string, string);
+    callback delete-lane(string);
+
+    // Labels and modules
+    callback create-label(string, string);
+    callback rename-label(string, string);
+    callback recolor-label(string, string);
+    callback delete-label(string);
+    callback create-module(string, string);
+    callback rename-module(string, string, string);
+    callback delete-module(string);
+
+    // Projects
+    callback create-project(string, string, string, string);
+    callback suggest-key(string) -> string;
+    callback rename-project(string);
+    callback set-project-notes(string);
+    callback set-project-icon(string);
+    callback set-project-emoji(string);
+    callback set-project-color(string);
+    callback set-theme-color(int, color);
+    callback set-theme-color-count(int);
+    callback set-theme-mode(int);
+    callback set-theme-intensity(float);
+    callback set-theme-grain(float);
+    callback archive-project();
+    callback delete-project();
+    callback move-project(int);
+
+    // Search
+    callback search(string);
+    callback search-pick(int);
+
+    // Data and settings
+    callback export-all();
+    callback export-project();
+    callback import-data(bool);
+    callback back-up-now();
+    callback open-data-folder();
+    callback setting-changed(string, string);
+    callback confirm();
+    callback dismiss-toast();
+
+    // Pure helpers
+    pure callback hsb-to-color(float, float, float) -> color;
+}

@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "OpenBoardCore"
+ffi_module_name = "OpenBoardCoreFFI"
+ffi_module_filename = "OpenBoardCoreFFI"

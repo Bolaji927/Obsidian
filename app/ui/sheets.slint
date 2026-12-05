@@ -1,0 +1,893 @@
+import { ScrollView, Switch, Slider, TextEdit } from "std-widgets.slint";
+import { Theme, Colors, Tokens } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, SearchHit } from "data.slint";
+import { Icon, ProjectGlyph, Button, IconButton, KindIcon, PriorityIcon, StatusIcon, Segmented, InlineField, PopupSurface, MenuRow, EmptyText } from "components.slint";
+
+// A dimmed backdrop; a click on it closes the sheet.
+component Scrim inherits Rectangle {
+    callback dismissed;
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+}
+
+component Sheet inherits Rectangle {
+    in property <string> title;
+    callback close();
+    border-radius: 14px;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.control-border;
+    drop-shadow-blur: 40px;
+    drop-shadow-color: #00000055;
+    drop-shadow-offset-y: 12px;
+    // Swallow clicks so they don't reach the scrim.
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            Text {
+                text: title;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            IconButton {
+                icon: Icons.x;
+                tooltip: "Close";
+                clicked => { root.close(); }
+            }
+        }
+
+        @children
+    }
+}
+
+component FieldLabel inherits Text {
+    color: Theme.text-2;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+component Swatch inherits Rectangle {
+    in property <color> tint;
+    in property <bool> selected;
+    callback clicked;
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    border-width: selected ? 2px : 0;
+    border-color: Theme.text;
+    accessible-role: button;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        width: selected ? 14px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: tint;
+    }
+}
+
+export component SearchPalette inherits Rectangle {
+    Scrim {
+        dismissed => { App.search-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 90px;
+        width: min(640px, parent.width - 60px);
+        height: min(480px, parent.height - 140px);
+        border-radius: 14px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.control-border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000055;
+        drop-shadow-offset-y: 12px;
+        TouchArea { }
+
+        VerticalLayout {
+            HorizontalLayout {
+                height: 52px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                Icon {
+                    source: Icons.search;
+                    size: 18px;
+                    tint: Theme.text-2;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Text {
+                        x: 0;
+                        visible: query.text == "";
+                        text: "Search work items, projects, modules, labels, or type a command";
+                        color: Theme.text-3;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+
+                    query := TextInput {
+                        font-size: 15px;
+                        color: Theme.text;
+                        single-line: true;
+                        vertical-alignment: center;
+                        selection-background-color: Theme.accent.with-alpha(0.35);
+                        init => {
+                            self.focus();
+                            Api.search("");
+                        }
+                        edited => { Api.search(self.text); }
+                        accepted => { Api.search-pick(App.search-index); }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape {
+                                App.search-open = false;
+                                return accept;
+                            }
+                            if event.text == Key.DownArrow {
+                                App.search-index = min(App.search-index + 1, App.search-results.length - 1);
+                                return accept;
+                            }
+                            if event.text == Key.UpArrow {
+                                App.search-index = max(App.search-index - 1, 0);
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.separator;
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 6px;
+                    alignment: start;
+                    for hit[i] in App.search-results: Rectangle {
+                        height: 36px;
+                        border-radius: 7px;
+                        background: i == App.search-index ? Theme.accent : hit-touch.has-hover ? Theme.hover : transparent;
+                        hit-touch := TouchArea {
+                            clicked => { Api.search-pick(i); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            if hit.kind == 0: KindIcon {
+                                kind: hit.task-kind;
+                                size: 18px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            if hit.kind == 1: ProjectGlyph {
+                                icon: hit.icon;
+                                emoji: hit.emoji;
+                                tint: i == App.search-index ? white : hit.color;
+                                size: 18px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            if hit.kind == 3: Rectangle {
+                                width: 18px;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    border-radius: 5px;
+                                    background: hit.color;
+                                }
+                            }
+                            if hit.kind == 2 || hit.kind == 4: Icon {
+                                source: hit.icon;
+                                size: 16px;
+                                tint: i == App.search-index ? white : Theme.text-2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: hit.title;
+                                color: i == App.search-index ? white : Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+
+                            Text {
+                                text: hit.detail;
+                                color: i == App.search-index ? white.with-alpha(0.8) : Theme.text-3;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if App.search-results.length == 0: EmptyText {
+                        text: "  No results";
+                        height: 40px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NewTaskSheet inherits Rectangle {
+    property <int> kind: 0;
+    property <int> priority: 0;
+    property <string> lane: App.new-task-lane;
+    Scrim {
+        dismissed => { App.new-task-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 100px;
+        width: min(560px, parent.width - 60px);
+        title: "New work item in " + App.project.name;
+        close => { App.new-task-open = false; }
+        title-field := InlineField {
+            placeholder: "Title";
+            font-size: 14px;
+            init => { self.start-editing(); }
+            accepted(text) => {
+                if text != "" {
+                    Api.create-task-full(root.lane, text, notes.text, root.kind, root.priority);
+                    App.new-task-open = false;
+                }
+            }
+            cancelled => { App.new-task-open = false; }
+        }
+
+        notes := TextEdit {
+            height: 110px;
+            font-size: 13px;
+            placeholder-text: "Notes (optional)";
+        }
+
+        FieldLabel {
+            text: "Lane";
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for choice in App.lane-choices: Button {
+                text: choice.name;
+                active: choice.id == root.lane;
+                clicked => { root.lane = choice.id; }
+            }
+        }
+
+        FieldLabel {
+            text: "Type";
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for k in [0, 1, 2, 3]: Button {
+                text: Colors.kind-name(k);
+                active: k == root.kind;
+                clicked => { root.kind = k; }
+            }
+        }
+
+        FieldLabel {
+            text: "Priority";
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for p in [0, 1, 2, 3, 4]: Button {
+                text: Colors.priority-name(p);
+                active: p == root.priority;
+                clicked => { root.priority = p; }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                clicked => { App.new-task-open = false; }
+            }
+
+            Button {
+                text: "Add work item";
+                prominent: true;
+                enabled: title-field.text != "";
+                clicked => {
+                    Api.create-task-full(root.lane, title-field.text, notes.text, root.kind, root.priority);
+                    App.new-task-open = false;
+                }
+            }
+        }
+    }
+}
+
+export component NewProjectSheet inherits Rectangle {
+    property <string> chosen: "indigo";
+    property <string> key;
+    property <bool> key-edited: false;
+    Scrim {
+        dismissed => { App.new-project-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 110px;
+        width: min(460px, parent.width - 60px);
+        title: "New project";
+        close => { App.new-project-open = false; }
+        FieldLabel {
+            text: "Name";
+        }
+
+        name := InlineField {
+            placeholder: "Personal Website";
+            font-size: 14px;
+            init => { self.start-editing(); }
+            accepted(text) => {
+                if text != "" {
+                    Api.create-project(text, root.key, "", root.chosen);
+                    App.new-project-open = false;
+                }
+            }
+            cancelled => { App.new-project-open = false; }
+            changed text => {
+                if !root.key-edited {
+                    root.key = Api.suggest-key(self.text);
+                }
+            }
+        }
+
+        FieldLabel {
+            text: "Key, the prefix of work item ids (" + (root.key == "" ? "KEY" : root.key) + "-1)";
+        }
+
+        InlineField {
+            text <=> root.key;
+            placeholder: "WEB";
+            changed text => { root.key-edited = true; }
+        }
+
+        FieldLabel {
+            text: "Color";
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for token in Tokens.names: Swatch {
+                tint: Colors.token(token);
+                selected: token == root.chosen;
+                clicked => { root.chosen = token; }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                clicked => { App.new-project-open = false; }
+            }
+
+            Button {
+                text: "Create project";
+                prominent: true;
+                enabled: name.text != "";
+                clicked => {
+                    Api.create-project(name.text, root.key, "", root.chosen);
+                    App.new-project-open = false;
+                }
+            }
+        }
+    }
+}
+
+// Preset theme colors: the system colors, and softer tones for gradients.
+component ThemeSwatches inherits HorizontalLayout {
+    in property <color> current;
+    callback picked(color);
+    spacing: 6px;
+    alignment: start;
+    for c in [#5856D6, #007AFF, #30B0C7, #34C759, #FFCC00, #FF9500, #FF3B30, #FF2D55, #AF52DE, #8E8E93, #B8A9F0, #F2B8D8, #A8D8F0, #BDE6C3, #F7D9A8, #2C2C3A]: Swatch {
+        tint: c;
+        selected: c == current;
+        width: 20px;
+        height: 20px;
+        clicked => { root.picked(c); }
+    }
+}
+
+export component ThemeEditor inherits Rectangle {
+    property <int> tab: 0;
+    Scrim {
+        dismissed => { App.theme-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 50px;
+        width: min(520px, parent.width - 60px);
+        height: min(640px, parent.height - 80px);
+        title: "Theme for " + App.project.name;
+        close => { App.theme-open = false; }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 12px;
+                alignment: start;
+                padding-right: 8px;
+
+                // Preview
+                Rectangle {
+                    height: 70px;
+                    border-radius: 10px;
+                    background: @linear-gradient(135deg, App.project.c1 0%, App.project.c2 50%, App.project.c3 100%);
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        ProjectGlyph {
+                            icon: App.project.icon;
+                            emoji: App.project.emoji;
+                            tint: App.project.mode == 2 ? white : #1C1C1E;
+                            size: 26px;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        Text {
+                            text: App.project.name;
+                            color: App.project.mode == 2 ? white : #1C1C1E;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                FieldLabel {
+                    text: "Colors";
+                }
+
+                Segmented {
+                    options: ["One", "Two", "Three"];
+                    selected: App.project.color-count - 1;
+                    width: 240px;
+                    changed-to(i) => { Api.set-theme-color-count(i + 1); }
+                }
+
+                ThemeSwatches {
+                    current: App.project.c1;
+                    picked(c) => { Api.set-theme-color(0, c); }
+                }
+
+                if App.project.color-count >= 2: ThemeSwatches {
+                    current: App.project.color-count == 2 ? App.project.c3 : App.project.c2;
+                    picked(c) => { Api.set-theme-color(1, c); }
+                }
+                if App.project.color-count >= 3: ThemeSwatches {
+                    current: App.project.c3;
+                    picked(c) => { Api.set-theme-color(2, c); }
+                }
+
+                FieldLabel {
+                    text: "Sidebar";
+                }
+
+                Segmented {
+                    options: ["System", "Light", "Dark"];
+                    selected: App.project.mode;
+                    width: 240px;
+                    changed-to(i) => { Api.set-theme-mode(i); }
+                }
+
+                FieldLabel {
+                    text: "Intensity  " + round(App.project.intensity * 100);
+                }
+
+                Slider {
+                    minimum: 0;
+                    maximum: 100;
+                    value: App.project.intensity * 100;
+                    released(v) => { Api.set-theme-intensity(v / 100); }
+                }
+
+                FieldLabel {
+                    text: "Grain  " + round(App.project.grain * 100);
+                }
+
+                Slider {
+                    minimum: 0;
+                    maximum: 100;
+                    value: App.project.grain * 100;
+                    released(v) => { Api.set-theme-grain(v / 100); }
+                }
+
+                FieldLabel {
+                    text: "Project color, for progress bars and the project bar";
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for token in Tokens.names: Swatch {
+                        tint: Colors.token(token);
+                        selected: token == App.project.color-token;
+                        clicked => { Api.set-project-color(token); }
+                    }
+                }
+
+                FieldLabel {
+                    text: "Icon";
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Emoji";
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    InlineField {
+                        width: 90px;
+                        text: App.project.emoji;
+                        placeholder: "🙂";
+                        accepted(text) => { Api.set-project-emoji(text); }
+                    }
+
+                    Text {
+                        text: "then Enter, or pick an icon:";
+                        color: Theme.text-3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                icon-grid := Rectangle {
+                    property <int> columns: max(1, floor(self.width / 34px));
+                    height: ceil(App.icon-choices.length / columns) * 34px;
+                    for choice[i] in App.icon-choices: Rectangle {
+                        x: mod(i, icon-grid.columns) * 34px;
+                        y: floor(i / icon-grid.columns) * 34px;
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 7px;
+                        background: App.project.icon-name == choice.name && App.project.emoji == "" ? Theme.accent.with-alpha(0.2) : icon-touch.has-hover ? Theme.hover : transparent;
+                        icon-touch := TouchArea {
+                            clicked => { Api.set-project-icon(choice.name); }
+                        }
+
+                        Icon {
+                            source: choice.icon;
+                            size: 17px;
+                            tint: App.project.color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> detail;
+    min-height: 34px;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: label;
+            color: Theme.text;
+            font-size: 13px;
+        }
+
+        if detail != "": Text {
+            text: detail;
+            color: Theme.text-3;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        @children
+    }
+}
+
+export component SettingsSheet inherits Rectangle {
+    property <int> tab: 0;
+    Scrim {
+        dismissed => { App.settings-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 50px;
+        width: min(560px, parent.width - 60px);
+        height: min(640px, parent.height - 80px);
+        title: "Settings";
+        close => { App.settings-open = false; }
+
+        Segmented {
+            options: ["Appearance", "Board", "Data"];
+            selected: root.tab;
+            changed-to(i) => { root.tab = i; }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+                padding-right: 8px;
+                if root.tab == 0: VerticalLayout {
+                    spacing: 6px;
+                    SettingRow {
+                        label: "Appearance";
+                        Segmented {
+                            options: ["System", "Light", "Dark"];
+                            selected: Theme.appearance;
+                            width: 220px;
+                            changed-to(i) => { Api.setting-changed("appearance", i == 0 ? "system" : i == 1 ? "light" : "dark"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Accent color";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for token[i] in ["indigo", "blue", "purple", "pink", "red", "orange", "green", "teal", "gray"]: Swatch {
+                                tint: Colors.token(token);
+                                selected: App.accent-index == i;
+                                width: 20px;
+                                height: 20px;
+                                clicked => { Api.setting-changed("accent", token); }
+                            }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Project theme tints";
+                        Segmented {
+                            options: ["Window", "Sidebar", "Off"];
+                            selected: Theme.tint;
+                            width: 220px;
+                            changed-to(i) => { Api.setting-changed("themeTint", i == 0 ? "window" : i == 1 ? "sidebar" : "off"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Page frame";
+                        detail: "The page sits in a rounded frame on the theme.";
+                        Switch {
+                            checked: Theme.page-frame;
+                            toggled => { Api.setting-changed("pageFrame", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Glass cards";
+                        detail: "Cards let a little of the theme through.";
+                        Switch {
+                            checked: Theme.glass-cards;
+                            toggled => { Api.setting-changed("cardStyle", self.checked ? "glass" : "solid"); }
+                        }
+                    }
+                }
+                if root.tab == 1: VerticalLayout {
+                    spacing: 6px;
+                    SettingRow {
+                        label: "Card density";
+                        Segmented {
+                            options: ["Comfortable", "Compact"];
+                            selected: Theme.compact ? 1 : 0;
+                            width: 240px;
+                            changed-to(i) => { Api.setting-changed("cardDensity", i == 0 ? "comfortable" : "compact"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Show work item id";
+                        Switch {
+                            checked: Theme.show-id;
+                            toggled => { Api.setting-changed("showTaskID", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Show priority";
+                        Switch {
+                            checked: Theme.show-priority;
+                            toggled => { Api.setting-changed("showPriority", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Show due date";
+                        Switch {
+                            checked: Theme.show-due;
+                            toggled => { Api.setting-changed("showDueDate", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Show labels";
+                        Switch {
+                            checked: Theme.show-labels;
+                            toggled => { Api.setting-changed("showLabels", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Show module";
+                        Switch {
+                            checked: Theme.show-module;
+                            toggled => { Api.setting-changed("showModule", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "New tasks go to the top of a lane";
+                        Switch {
+                            checked: App.new-task-top;
+                            toggled => { Api.setting-changed("newTaskPosition", self.checked ? "top" : "bottom"); }
+                        }
+                    }
+                }
+                if root.tab == 2: VerticalLayout {
+                    spacing: 8px;
+                    SettingRow {
+                        label: "Daily backup";
+                        detail: "A JSON export next to your data, once a day. The last 14 are kept." + (App.last-backup != "" ? " Last: " + App.last-backup : "");
+                        Switch {
+                            checked: App.auto-backup;
+                            toggled => { Api.setting-changed("automaticBackups", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Back up now";
+                        Button {
+                            text: "Back Up";
+                            clicked => { Api.back-up-now(); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Export everything as JSON";
+                        detail: "Ctrl Shift E";
+                        Button {
+                            text: "Export…";
+                            has-icon: true;
+                            icon: Icons.download;
+                            clicked => { Api.export-all(); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Import, merging with your data";
+                        detail: "Ctrl Shift I";
+                        Button {
+                            text: "Import…";
+                            has-icon: true;
+                            icon: Icons.upload;
+                            clicked => { Api.import-data(false); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Import, replacing your data";
+                        detail: "A backup is made first.";
+                        Button {
+                            text: "Replace…";
+                            destructive: true;
+                            clicked => { Api.import-data(true); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Data file";
+                        detail: App.data-path;
+                        Button {
+                            text: "Show Folder";
+                            clicked => { Api.open-data-folder(); }
+                        }
+                    }
+
+                    Text {
+                        text: "OpenBoard for Linux " + App.version + ". The openboard command and its MCP server use the same data file.";
+                        color: Theme.text-3;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialog inherits Rectangle {
+    Scrim {
+        dismissed => { App.confirm-text = ""; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 3;
+        width: min(420px, parent.width - 60px);
+        title: "Are you sure?";
+        close => { App.confirm-text = ""; }
+        Text {
+            text: App.confirm-text;
+            color: Theme.text-2;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                clicked => { App.confirm-text = ""; }
+            }
+
+            Button {
+                text: "Delete";
+                prominent: true;
+                clicked => { Api.confirm(); }
+            }
+        }
+    }
+}
+
+export component Toast inherits Rectangle {
+    height: 40px;
+    width: min(label.preferred-width + 48px, 560px);
+    border-radius: 20px;
+    background: Theme.dark ? #3A3A3C : #1C1C1E;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000040;
+    TouchArea {
+        clicked => { Api.dismiss-toast(); }
+    }
+
+    label := Text {
+        text: App.toast;
+        color: white;
+        font-size: 12.5px;
+        overflow: elide;
+        width: parent.width - 32px;
+        horizontal-alignment: center;
+    }
+}
