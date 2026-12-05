@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_templates,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -253,6 +254,11 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
         ",
     )?;
     Ok(())
+}
+
+/// Board and module templates, kept apart from the projects (see templates.rs).
+fn add_templates(conn: &Connection) -> Result<(), CoreError> {
+    crate::templates::create_table(conn)
 }
 
 /// Archived tasks leave the board but stay in the store, ready to restore.

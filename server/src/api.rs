@@ -1,6 +1,6 @@
 //! The API the web app (and, later, the desktop app) uses.
 //!
-//! GET  /api/state         everything on the board: projects, lanes, labels, modules, tasks, pins
+//! GET  /api/state         everything on the board: projects, lanes, labels, modules, tasks, pins, templates
 //! POST /api/call          one action, as {"op": "...", ...arguments}; answers with its result
 //! GET  /api/events        server-sent events: `revision` whenever anything changed
 //! GET  /api/export        the JSON export file (?project=<id> for one project)
@@ -86,6 +86,7 @@ pub async fn state(State(state): State<AppState>) -> Answer {
             pins.extend(store.pins(project.id.clone())?);
         }
         Ok(json!({
+            "templates": store.templates()?,
             "projects": projects,
             "lanes": lanes,
             "labels": labels,
@@ -401,6 +402,58 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             }
             let a: A = args(body)?;
             json!(store.create_module(a.project_id, a.name, a.description)?)
+        }
+        // Templates
+        "save_board_template" | "save_module_template" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                #[serde(default)]
+                name: String,
+                #[serde(default)]
+                description: String,
+            }
+            let a: A = args(body)?;
+            if op == "save_board_template" {
+                json!(store.save_board_template(a.id, a.name, a.description)?)
+            } else {
+                json!(store.save_module_template(a.id, a.name, a.description)?)
+            }
+        }
+        "create_project_from_template" => {
+            #[derive(Deserialize)]
+            struct A {
+                template_id: String,
+                name: String,
+                #[serde(default)]
+                key: String,
+            }
+            let a: A = args(body)?;
+            json!(store.create_project_from_template(a.template_id, a.name, a.key)?)
+        }
+        "add_template_to_project" => {
+            #[derive(Deserialize)]
+            struct A {
+                template_id: String,
+                project_id: String,
+            }
+            let a: A = args(body)?;
+            json!(store.add_template_to_project(a.template_id, a.project_id)?)
+        }
+        "rename_template" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                name: String,
+                #[serde(default)]
+                description: String,
+            }
+            let a: A = args(body)?;
+            json!(store.rename_template(a.id, a.name, a.description)?)
+        }
+        "delete_template" => {
+            store.delete_template(args::<Id>(body)?.id)?;
+            json!({})
         }
         "update_module" => {
             #[derive(Deserialize)]

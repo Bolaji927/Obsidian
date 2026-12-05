@@ -9,14 +9,15 @@ use crate::model::{
     Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
     normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
+use crate::templates::{self, Template};
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 templates.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImportMode {
@@ -51,6 +52,10 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    /// Board and module templates, in a full export only (a project's export leaves them out, and
+    /// importing it keeps the store's own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    templates: Option<Vec<Template>>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -81,6 +86,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
                 db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
             db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
         },
+        templates: if only.is_none() { Some(templates::all(connection)?) } else { None },
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -96,6 +102,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
+        if file.templates.is_some() {
+            transaction.execute("DELETE FROM template", [])?;
+        }
+    }
+    for template in file.templates.iter().flatten() {
+        templates::upsert(&transaction, template)?;
     }
     for (index, project) in file.projects.iter().enumerate() {
         let wanted = normalized_key(&project.key).unwrap_or_else(|_| suggested_key(&project.name));
@@ -363,6 +375,31 @@ mod tests {
 
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
+    }
+
+    #[test]
+    fn templates_travel_in_a_full_export_only() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Kitchen".into()).unwrap();
+        let module = source.create_module(project.id.clone(), "Demolition".into(), "".into()).unwrap();
+        source.save_board_template(project.id.clone(), "Board".into(), "".into()).unwrap();
+        source.save_module_template(module.id, "Part".into(), "".into()).unwrap();
+        assert!(!source.export_project_json(project.id.clone()).unwrap().contains("\"templates\""));
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+        let names: Vec<String> = target.templates().unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["Board", "Part"]);
+        // Again: the same ids, not copies.
+        target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+        assert_eq!(target.templates().unwrap().len(), 2);
+        // Replacing with one project's file keeps the templates.
+        target.import_json(source.export_project_json(project.id).unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(target.templates().unwrap().len(), 2);
+        // Replacing with a full file without templates clears them.
+        let empty = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(empty.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert!(target.templates().unwrap().is_empty());
     }
 
     #[test]

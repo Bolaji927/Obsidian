@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::error::CoreError;
 use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
+use crate::templates::Template;
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
 /// Where the guide ends in `AGENTS.md`; what follows is for people and agents changing OpenBoard's code.
@@ -134,6 +135,56 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "list_templates",
+        description: "List the saved templates. A board template makes a whole new project (lanes, labels, modules, work items); a module template adds one module and its work items to a board.",
+        schema: || json!({ "type": "object", "properties": {} }),
+    },
+    Tool {
+        name: "save_template",
+        description: "Save a project's board as a template, or, with module, one module and its work items. Archived items are left out.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "module": { "type": "string", "description": "Save only this module (a module template)" },
+                    "name": { "type": "string", "description": "Template name; defaults to the project's or module's" },
+                    "description": { "type": "string" }
+                },
+                "required": ["project"]
+            })
+        },
+    },
+    Tool {
+        name: "create_project_from_template",
+        description: "Make a new project from a board template. Work items start fresh: in progress or done ones go to To Do, due dates aren't kept.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "template": { "type": "string", "description": "Template name" },
+                    "name": { "type": "string", "description": "The new project's name" },
+                    "key": { "type": "string", "description": "Its key, like WEB; picked from the name when left out" }
+                },
+                "required": ["template", "name"]
+            })
+        },
+    },
+    Tool {
+        name: "add_template_to_project",
+        description: "Add a module template (its module, work items, and labels) to a project's board. A board template adds all its modules. Lanes match by name, then status.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "template": { "type": "string", "description": "Template name" },
+                    "project": { "type": "string", "description": "Project key, like WEB" }
+                },
+                "required": ["template", "project"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -156,6 +207,10 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "create_task" => create_task(store, &args),
         "update_task" => update_task(store, &args),
         "create_module" => create_module(store, &args),
+        "list_templates" => list_templates(store),
+        "save_template" => save_template(store, &args),
+        "create_project_from_template" => create_project_from_template(store, &args),
+        "add_template_to_project" => add_template_to_project(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -532,6 +587,73 @@ fn create_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> 
     Ok(json!({ "project": project.key, "name": module.name, "description": module.description }))
 }
 
+fn template_json(template: &Template) -> Value {
+    json!({
+        "name": template.name,
+        "kind": template.kind,
+        "description": template.description,
+        "lanes": template.lanes.iter().map(|l| &l.name).collect::<Vec<_>>(),
+        "labels": template.labels.iter().map(|l| &l.name).collect::<Vec<_>>(),
+        "modules": template.modules.iter().map(|m| json!({ "name": m.name, "tasks": m.tasks.len() })).collect::<Vec<_>>(),
+        "tasks": template.task_count(),
+    })
+}
+
+fn template_named(store: &ProjectStore, name: &str) -> Result<Template, CoreError> {
+    let templates = store.templates()?;
+    templates
+        .iter()
+        .find(|t| t.id == name.trim())
+        .or_else(|| templates.iter().find(|t| t.name.eq_ignore_ascii_case(name.trim())))
+        .cloned()
+        .ok_or_else(|| {
+            let names: Vec<String> = templates.iter().map(|t| t.name.clone()).collect();
+            let known =
+                if names.is_empty() { "none yet; save one with save_template".to_string() } else { names.join(", ") };
+            CoreError::invalid(format!("No template '{name}'. Templates: {known}."))
+        })
+}
+
+fn list_templates(store: &ProjectStore) -> Result<Value, CoreError> {
+    Ok(Value::Array(store.templates()?.iter().map(template_json).collect()))
+}
+
+fn save_template(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = args.text("name").unwrap_or_default();
+    let description = args.text("description").unwrap_or_default();
+    let template = match args.text("module").filter(|m| !m.trim().is_empty()) {
+        Some(module) => {
+            let modules = store.modules(project.id.clone())?;
+            let found = modules.iter().find(|m| m.name.eq_ignore_ascii_case(module.trim())).ok_or_else(|| {
+                let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+                CoreError::invalid(format!("{} has no module '{module}'. Modules: {}.", project.key, names.join(", ")))
+            })?;
+            store.save_module_template(found.id.clone(), name, description)?
+        }
+        None => store.save_board_template(project.id.clone(), name, description)?,
+    };
+    Ok(template_json(&template))
+}
+
+fn create_project_from_template(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let template = template_named(store, &args.required("template")?)?;
+    let project = store.create_project_from_template(
+        template.id,
+        args.required("name")?,
+        args.text("key").unwrap_or_default(),
+    )?;
+    let tasks = store.tasks(project.id.clone())?.len();
+    Ok(json!({ "project": project.key, "name": project.name, "tasks": tasks }))
+}
+
+fn add_template_to_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let template = template_named(store, &args.required("template")?)?;
+    let project = project_by_key(store, &args.required("project")?)?;
+    let modules = store.add_template_to_project(template.id, project.id.clone())?;
+    Ok(json!({ "project": project.key, "modules": modules.iter().map(|m| &m.name).collect::<Vec<_>>() }))
+}
+
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.archive_task(task.id)?, true))
@@ -714,6 +836,24 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("project".into(), json!(positional[0]));
             options.insert("name".into(), json!(positional[1..].join(" ")));
             "create_module"
+        }
+        "templates" => "list_templates",
+        "save-template" => {
+            need(1, "save-template <PROJECT> [--module M] [--name …] [--description …]")?;
+            options.insert("project".into(), json!(positional[0]));
+            "save_template"
+        }
+        "new-project" => {
+            need(2, "new-project <TEMPLATE> <NAME> [--key K]")?;
+            options.insert("template".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_project_from_template"
+        }
+        "use-template" => {
+            need(2, "use-template <TEMPLATE> <PROJECT>")?;
+            options.insert("template".into(), json!(positional[0]));
+            options.insert("project".into(), json!(positional[1]));
+            "add_template_to_project"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -903,6 +1043,53 @@ mod tests {
     }
 
     #[test]
+    fn agents_save_and_use_templates() {
+        let store = store();
+        assert!(run(&store, "list_templates", json!({})).unwrap().as_array().unwrap().is_empty());
+        run(
+            &store,
+            "create_task",
+            json!({ "project": "WEB", "title": "Write copy", "module": "Launch", "labels": ["Design"] }),
+        )
+        .unwrap();
+        let board = run(&store, "save_template", json!({ "project": "WEB", "name": "Site" })).unwrap();
+        assert_eq!(board["kind"], "board");
+        let part = run(&store, "save_template", json!({ "project": "WEB", "module": "launch" })).unwrap();
+        assert_eq!((part["name"].as_str(), part["kind"].as_str()), (Some("Launch"), Some("module")));
+        assert!(run(&store, "save_template", json!({ "project": "WEB", "module": "Nope" })).is_err());
+
+        let made =
+            run(&store, "create_project_from_template", json!({ "template": "site", "name": "Blog", "key": "BLG" }))
+                .unwrap();
+        assert_eq!((made["project"].as_str(), made["tasks"].as_u64()), (Some("BLG"), Some(1)));
+        let listed = run(&store, "list_tasks", json!({ "project": "BLG" })).unwrap().to_string();
+        assert!(listed.contains("Write copy") && listed.contains("Launch") && listed.contains("Design"));
+
+        let added = run(&store, "add_template_to_project", json!({ "template": "Launch", "project": "BLG" })).unwrap();
+        assert_eq!(added["modules"], json!(["Launch 2"]));
+        let missing =
+            run(&store, "add_template_to_project", json!({ "template": "Other", "project": "BLG" })).unwrap_err();
+        assert!(missing.to_string().contains("Site, Launch"), "{missing}");
+        assert_eq!(run(&store, "list_templates", json!({})).unwrap().as_array().unwrap().len(), 2);
+
+        assert_eq!(
+            parse_command(&argv("new-project|Site|My|Blog|--key|MB")).unwrap(),
+            Command::Tool(
+                "create_project_from_template",
+                json!({ "template": "Site", "name": "My Blog", "key": "MB" })
+            )
+        );
+        assert_eq!(
+            parse_command(&argv("save-template|WEB|--module|Launch")).unwrap(),
+            Command::Tool("save_template", json!({ "project": "WEB", "module": "Launch" }))
+        );
+        assert_eq!(
+            parse_command(&argv("use-template|Launch|BLG")).unwrap(),
+            Command::Tool("add_template_to_project", json!({ "template": "Launch", "project": "BLG" }))
+        );
+    }
+
+    #[test]
     fn agents_create_modules_and_put_work_items_in_them() {
         let store = store();
         let made = run(&store, "create_module", json!({ "project": "WEB", "name": "Release 2", "description": "v2" }))
@@ -991,6 +1178,10 @@ mod tests {
                 "create_task",
                 "update_task",
                 "create_module",
+                "list_templates",
+                "save_template",
+                "create_project_from_template",
+                "add_template_to_project",
                 "archive_task",
                 "restore_task"
             ]

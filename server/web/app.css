@@ -477,3 +477,6 @@ button.tile:hover { border-color: color-mix(in srgb, var(--card-border) 40%, var
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .check input { accent-color: var(--accent); margin: 0; }
 a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; }
+
+/* Templates */
+.chips-pick { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -570,7 +570,7 @@ function modulesHTML(p) {
       <span class="p"><span class="progress"><i style="width:${mt.length ? (100 * md) / mt.length : 0}%"></i></span>${md}/${mt.length}</span>
       <button class="btn small" data-act="filter-module" data-id="${m.id}" style="align-self:flex-start">Work items ${ic('arrow-right', 's11')}</button></div>`;
   }).join('');
-  return pageHead('Modules', `<button class="btn primary" data-act="new-module">${ic('plus', 's13')}New module</button>`) +
+  return pageHead('Modules', `${D.templates?.length ? `<button class="btn" data-act="module-from-template">${ic('layout-template', 's13')}From template</button>` : ''}<button class="btn primary" data-act="new-module">${ic('plus', 's13')}New module</button>`) +
     `<div class="content" data-scroll="modules"><div class="home" style="padding-top:6px">${cards ? `<div class="mods">${cards}</div>` : emptyState('package', 'No modules', 'A module groups work items into a larger piece of work, like an epic.')}</div></div>`;
 }
 
@@ -760,7 +760,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -778,6 +778,8 @@ function commands() {
   const list = [
     { label: 'New work item', icon: 'plus', sub: 'N', run: () => newTask() },
     { label: 'New project', icon: 'folder', run: () => openProjectSheet() },
+    { label: 'Templates', icon: 'layout-template', run: () => openOverlay('templates') },
+    p && { label: `Save ${p.name} as a template`, icon: 'layout-template', run: () => saveBoardTemplate(p) },
     { label: 'Home', icon: 'house', sub: 'Alt 0', run: () => go('home') },
     p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
     { label: settings.workLayout === 'list' ? 'Show as board' : 'Show as list', icon: settings.workLayout === 'list' ? 'columns-3' : 'list', run: () => { setSetting('workLayout', settings.workLayout === 'list' ? 'board' : 'list'); go('work'); } },
@@ -886,10 +888,10 @@ function suggestedKey(name) {
   return /^[A-Z]/.test(key) ? key : 'PRJ';
 }
 
-function openProjectSheet(p) {
+function openProjectSheet(p, template = '') {
   openOverlay('project', {
     editing: p?.id || null,
-    draft: p ? { name: p.name, key: p.key, icon: p.icon, color: p.color } : { name: '', key: '', icon: 'folder.fill', color: TOKENS[I.active.length % 8], keyEdited: false },
+    draft: p ? { name: p.name, key: p.key, icon: p.icon, color: p.color } : { name: '', key: '', icon: 'folder.fill', color: TOKENS[I.active.length % 8], keyEdited: false, template: template || '' },
   });
 }
 
@@ -903,12 +905,16 @@ function projectSheetHTML() {
     <div class="sheet-body">
       <div class="formrow"><label>Name</label><input class="field" autofocus placeholder="Personal Website" value="${esc(d.name)}" data-input="proj-name" data-keep="proj-name"></div>
       <div class="formrow"><label>Key, for work item ids like ${esc((d.key || suggestedKey(d.name || 'Web')) + '-12')}</label><input class="field" maxlength="5" placeholder="${esc(suggestedKey(d.name || 'Web'))}" value="${esc(d.key)}" data-input="proj-key" data-keep="proj-key" autocapitalize="characters" style="text-transform:uppercase"></div>
+      ${!overlay.editing && boardTemplates().length ? `<div class="formrow"><label>Start from</label><div class="chips-pick">
+        <button class="btn small ${!d.template ? 'primary' : ''}" data-act="proj-template" data-v="">Blank board</button>
+        ${boardTemplates().map((t) => `<button class="btn small ${d.template === t.id ? 'primary' : ''}" data-act="proj-template" data-v="${t.id}">${ic('layout-template', 's13')}${esc(t.name)}</button>`).join('')}</div></div>` : ''}
+      ${d.template ? `<p class="hint" style="margin:0">${esc(templateSummary(D.templates.find((t) => t.id === d.template)))}. Work in progress and done items start again in To Do; due dates aren’t kept.</p>` : `
       <div class="formrow"><label>Color</label><div class="swatches">${TOKENS.map((t) => `<button class="swatch ${d.color === t ? 'on' : ''}" style="background:${tokenVar(t)}" data-act="proj-color" data-v="${t}" title="${t}"></button>`).join('')}</div></div>
       <div class="formrow"><label>Icon</label>
         <div class="icon-grid">${icons.map((sf) => `<button class="${d.icon === sf || (d.icon + '.fill') === sf ? 'on' : ''}" data-act="proj-icon" data-v="${sf}" title="${sf}"><i class="ic s17" style="--i:url(/icons/project/${PROJECT_ICONS[sf]}.svg)"></i></button>`).join('')}</div>
         <div class="icon-grid" style="max-height:none">${EMOJI.map((e) => `<button class="${d.icon === e ? 'on' : ''}" data-act="proj-icon" data-v="${e}">${e}</button>`).join('')}</div>
         <input class="field" placeholder="Or type any emoji" value="${emoji && !EMOJI.includes(d.icon) ? esc(d.icon) : ''}" data-input="proj-emoji" data-keep="proj-emoji" style="max-width:220px">
-      </div>
+      </div>`}
     </div>
     <div class="sheet-foot"><span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="save-project">${overlay.editing ? 'Save' : 'Create'}</button></div>
   </div>`;
@@ -919,7 +925,9 @@ async function saveProject() {
   if (!d.name.trim()) { toast('Give the project a name.', true); return; }
   const args = { name: d.name.trim(), key: d.key.trim().toUpperCase(), icon: d.icon, color: d.color };
   const editing = overlay.editing;
-  const result = editing ? await api('update_project', { id: editing, ...args }).catch(() => null) : await api('create_project', args).catch(() => null);
+  const result = editing ? await api('update_project', { id: editing, ...args }).catch(() => null)
+    : d.template ? await api('create_project_from_template', { template_id: d.template, name: args.name, key: args.key }).catch(() => null)
+    : await api('create_project', args).catch(() => null);
   if (!result) return;
   overlay = null;
   $('#overlay').innerHTML = '';
@@ -1228,6 +1236,84 @@ const shareActions = {
   },
 };
 
+/* ---------- Templates ---------- */
+
+const boardTemplates = () => (D.templates || []).filter((t) => t.kind === 'board');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function templateSummary(t) {
+  if (!t) return '';
+  const tasks = t.tasks.length + t.modules.reduce((n, m) => n + m.tasks.length, 0);
+  if (t.kind === 'module') return `${plural(tasks, 'work item')}${t.labels.length ? `, ${plural(t.labels.length, 'label')}` : ''}`;
+  return `${plural(t.lanes.length, 'lane')}, ${plural(t.modules.length, 'module')}, ${plural(tasks, 'work item')}${t.labels.length ? `, ${plural(t.labels.length, 'label')}` : ''}`;
+}
+async function saveBoardTemplate(p) {
+  const name = await ask('Save board as template', { value: p.name, ok: 'Save template', text: 'Keeps the lanes, labels, modules and their work items, the other work items, and the look, to start new projects from.' });
+  if (!name) return;
+  const t = await api('save_board_template', { id: p.id, name }).catch(() => null);
+  if (t) { toast(`Saved template ${t.name}`); load(); }
+}
+async function saveModuleTemplate(m) {
+  const name = await ask('Save module as template', { value: m.name, ok: 'Save template', text: 'Keeps the module and its work items, to add to any board.' });
+  if (!name) return;
+  const t = await api('save_module_template', { id: m.id, name }).catch(() => null);
+  if (t) { toast(`Saved template ${t.name}`); load(); }
+}
+async function addTemplate(t, p = project()) {
+  if (!p) return;
+  const added = await api('add_template_to_project', { template_id: t.id, project_id: p.id }).catch(() => null);
+  if (!added) return;
+  closeOverlayQuiet();
+  toast(added.length === 1 ? `Added ${added[0].name}` : `Added ${plural(added.length, 'module')}`);
+  view.project = p.id;
+  await load();
+  go('modules');
+}
+function useTemplate(t) {
+  if (t.kind === 'board') { openProjectSheet(null, t.id); return; }
+  addTemplate(t);
+}
+function templatesHTML() {
+  const list = D.templates || [];
+  const row = (t) => `<div class="lrow">${ic(t.kind === 'board' ? 'layout-template' : 'package')}<span class="name">${esc(t.name)}
+      <span class="hint" style="display:block">${t.kind === 'board' ? 'Board' : 'Module'} · ${esc(templateSummary(t))}${t.description ? ` · ${esc(t.description)}` : ''}</span></span>
+    <button class="btn small" data-act="template-use" data-id="${t.id}">${t.kind === 'board' ? 'New project' : project() ? `Add to ${esc(project().name)}` : 'Add'}</button>
+    <button class="btn bare round small" data-act="template-menu" data-id="${t.id}">${ic('ellipsis', 's13')}</button></div>`;
+  const boards = list.filter((t) => t.kind === 'board'), modules = list.filter((t) => t.kind === 'module');
+  return `<div class="sheet" role="dialog" aria-label="Templates">
+    <div class="sheet-head">${ic('layout-template')}<h2>Templates</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body" style="gap:10px">
+      ${list.length ? '' : `<p style="margin:0;color:var(--text-2)">No templates yet. Save a board from its project menu (<b>Save board as template…</b>), or a module from its menu on the Modules page.</p>`}
+      ${boards.length ? `<div class="settings-title">Boards: start a new project with these lanes, modules, and work items</div><div style="display:flex;flex-direction:column;gap:2px">${boards.map(row).join('')}</div>` : ''}
+      ${modules.length ? `<div class="settings-title">Modules: add one, with its work items, to any board</div><div style="display:flex;flex-direction:column;gap:2px">${modules.map(row).join('')}</div>` : ''}
+    </div>
+  </div>`;
+}
+const templateActions = {
+  'open-templates': () => openOverlay('templates'),
+  'proj-template': (el) => { overlay.draft.template = el.dataset.v; renderOverlay(); },
+  'template-use': (el) => useTemplate(D.templates.find((t) => t.id === el.dataset.id)),
+  'template-menu': (el) => {
+    const t = D.templates.find((x) => x.id === el.dataset.id);
+    openMenu(el, [
+      t.kind === 'board' && project() && { label: `Add its modules to ${project().name}`, icon: 'package', act: () => addTemplate(t) },
+      { label: 'Rename…', icon: 'pencil', act: async () => { const name = await ask('Rename template', { value: t.name }); if (name) { await api('rename_template', { id: t.id, name, description: t.description }).catch(() => null); await load(); } openOverlay('templates'); } },
+      { label: 'Description…', icon: 'text-align-start', act: async () => { const d = await ask('Description', { value: t.description, multiline: true, optional: true, placeholder: 'When to use it' }); if (d !== null) { await api('rename_template', { id: t.id, name: t.name, description: d }).catch(() => null); await load(); } openOverlay('templates'); } },
+      '-',
+      { label: 'Delete template…', icon: 'trash-2', danger: true, act: async () => { if (await confirmDelete(`Delete ${t.name}?`, 'Projects made from it stay as they are.')) { await api('delete_template', { id: t.id }).catch(() => null); await load(); } openOverlay('templates'); } },
+    ].filter(Boolean));
+  },
+  'module-from-template': (el) => {
+    const list = D.templates || [];
+    openMenu(el, [
+      ...list.filter((t) => t.kind === 'module').map((t) => ({ label: t.name, icon: 'package', act: () => addTemplate(t) })),
+      ...(list.some((t) => t.kind === 'board') && list.some((t) => t.kind === 'module') ? ['-'] : []),
+      ...list.filter((t) => t.kind === 'board').map((t) => ({ label: `All modules of ${t.name}`, icon: 'layout-template', act: () => addTemplate(t) })),
+      '-',
+      { label: 'Templates…', icon: 'layout-template', act: () => openOverlay('templates') },
+    ]);
+  },
+};
+
 /* ---------- Ask (a small form) ---------- */
 
 function ask(title, { value = '', placeholder = '', ok = 'Save', text = '', danger = false, input = true, multiline = false, optional = false } = {}) {
@@ -1264,7 +1350,7 @@ function projectsHTML() {
       <span class="n">${p.archived ? 'Archived' : `${tasksOf(p.id).filter((t) => t.status !== 'done').length} open`}</span>
       ${p.archived ? `<button class="btn small" data-act="unarchive-project" data-id="${p.id}">Restore</button>` : `<button class="btn small" data-act="space" data-id="${p.id}">Open</button>`}
       <button class="btn bare round small" data-act="manage-menu" data-id="${p.id}" data-i="${i}">${ic('ellipsis', 's13')}</button></div>`).join('')}</div>
-    <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-act="new-project">${ic('plus', 's13')}New project</button></div>
+    <div class="sheet-foot"><button class="btn" data-act="open-templates">${ic('layout-template', 's13')}Templates</button><span class="grow"></span><button class="btn primary" data-act="new-project">${ic('plus', 's13')}New project</button></div>
   </div>`;
 }
 
@@ -1416,6 +1502,7 @@ function projectMenu(anchor, p = project()) {
     { label: 'New lane…', icon: 'columns-3', act: () => newLane(p) },
     '-',
     { label: 'Share read-only link…', icon: 'link', act: () => openShare(p) },
+    { label: 'Save board as template…', icon: 'layout-template', act: () => saveBoardTemplate(p) },
     { label: 'Export project', icon: 'download', act: () => exportData(p) },
     { label: 'Archive project', icon: 'archive', act: () => archiveProject(p) },
     { label: 'Delete project…', icon: 'trash-2', danger: true, act: () => deleteProject(p) },
@@ -1584,6 +1671,7 @@ const A = {
       { label: 'Rename…', icon: 'pencil', act: async () => { const name = await ask('Rename module', { value: m.name }); if (name) send('update_module', { id: m.id, name }); } },
       { label: 'Description…', icon: 'text-align-start', act: async () => { const d = await ask('Description', { value: m.description, multiline: true, placeholder: 'What this module is for', optional: true }); if (d !== null) send('update_module', { id: m.id, description: d }); } },
       { label: pinned ? 'Unpin' : 'Pin to sidebar', icon: pinned ? 'pin-off' : 'pin', act: () => send(pinned ? 'unpin' : 'pin', { kind: 'module', item_id: m.id }) },
+      { label: 'Save as template…', icon: 'layout-template', act: () => saveModuleTemplate(m) },
       '-',
       { label: 'Delete module…', icon: 'trash-2', danger: true, act: async () => { if (await confirmDelete(`Delete ${m.name}?`, 'Its work items stay, without a module.')) { if (view.module === m.id) view.module = null; send('delete_module', { id: m.id }); } } },
     ]);
@@ -1682,6 +1770,7 @@ const A = {
   logout: async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); },
   ...accessActions,
   ...shareActions,
+  ...templateActions,
   'ask-ok': () => askOK(),
   'unarchive-project': async (el) => { await api('set_project_archived', { id: el.dataset.id, archived: false }).catch(() => null); load(); },
   'manage-menu': (el) => {

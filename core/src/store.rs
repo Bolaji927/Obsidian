@@ -49,43 +49,9 @@ impl ProjectStore {
     /// Creates a project with its name, key, icon, color, and theme in one step, so a form that fails
     /// validation leaves nothing behind. An empty key picks a free one from the name.
     pub fn create_project_from(&self, draft: NewProject) -> Result<Project, CoreError> {
-        let name = required_text(&draft.name, "Project name")?;
-        let theme_colors = normalized_theme_colors(&draft.theme_colors)?;
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let id = db::new_id();
-        let key = if draft.key.trim().is_empty() {
-            db::unique_key(&transaction, &suggested_key(&name), &id)?
-        } else {
-            let key = normalized_key(&draft.key)?;
-            if db::key_is_taken(&transaction, &key, &id)? {
-                return Err(CoreError::invalid(format!("Another project already uses the key {key}.")));
-            }
-            key
-        };
-        let icon = draft.icon.trim();
-        let color = draft.color.trim();
-        let project = Project {
-            key,
-            // An empty icon is no icon (a dot), as with `update_project`.
-            icon: icon.to_string(),
-            color: if color.is_empty() {
-                PROJECT_COLORS[db::project_count(&transaction)? % PROJECT_COLORS.len()].to_string()
-            } else {
-                color.to_string()
-            },
-            id,
-            name,
-            notes: String::new(),
-            archived: false,
-            sort_order: db::next_project_order(&transaction)?,
-            created_at: db::now_millis(),
-            theme_colors,
-            theme_mode: draft.theme_mode,
-            theme_intensity: draft.theme_intensity.clamp(0, 100),
-            theme_grain: draft.theme_grain.clamp(0, 100),
-        };
-        db::upsert_project(&transaction, &project)?;
+        let project = insert_project(&transaction, draft)?;
         db::insert_default_lanes(&transaction, &project.id)?;
         transaction.commit()?;
         Ok(project)
@@ -670,12 +636,18 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
-    fn connection(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
+pub(crate) fn record(
+    connection: &Connection,
+    task_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), CoreError> {
     db::record_change(
         connection,
         &TaskChange {
@@ -766,6 +738,47 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
         record(connection, id, "status", &old, &lane.name)?;
     }
     db::task(connection, id)
+}
+
+/// Saves a new project (without lanes) from the New Project form's fields: a free key when none is
+/// given, the next color when none is chosen.
+pub(crate) fn insert_project(transaction: &Connection, draft: NewProject) -> Result<Project, CoreError> {
+    let name = required_text(&draft.name, "Project name")?;
+    let theme_colors = normalized_theme_colors(&draft.theme_colors)?;
+    let id = db::new_id();
+    let key = if draft.key.trim().is_empty() {
+        db::unique_key(transaction, &suggested_key(&name), &id)?
+    } else {
+        let key = normalized_key(&draft.key)?;
+        if db::key_is_taken(transaction, &key, &id)? {
+            return Err(CoreError::invalid(format!("Another project already uses the key {key}.")));
+        }
+        key
+    };
+    let icon = draft.icon.trim();
+    let color = draft.color.trim();
+    let project = Project {
+        key,
+        // An empty icon is no icon (a dot), as with `update_project`.
+        icon: icon.to_string(),
+        color: if color.is_empty() {
+            PROJECT_COLORS[db::project_count(transaction)? % PROJECT_COLORS.len()].to_string()
+        } else {
+            color.to_string()
+        },
+        id,
+        name,
+        notes: String::new(),
+        archived: false,
+        sort_order: db::next_project_order(transaction)?,
+        created_at: db::now_millis(),
+        theme_colors,
+        theme_mode: draft.theme_mode,
+        theme_intensity: draft.theme_intensity.clamp(0, 100),
+        theme_grain: draft.theme_grain.clamp(0, 100),
+    };
+    db::upsert_project(transaction, &project)?;
+    Ok(project)
 }
 
 #[cfg(test)]
