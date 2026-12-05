@@ -1,0 +1,30 @@
+# Builds the Flatpak and attaches OpenBoard.flatpak to the run as an artifact.
+# Install it with: flatpak install --user OpenBoard.flatpak
+name: Flatpak
+
+on:
+  push:
+    branches: [claude/openboard-linux]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that cargo-sources.json matches Cargo.lock
+        run: |
+          python3 packaging/flatpak/cargo-sources.py
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code packaging/flatpak/cargo-sources.json
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: OpenBoard.flatpak
+          manifest-path: packaging/flatpak/io.github.bolaji927.OpenBoard.yml
+          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock') }}

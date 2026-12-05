@@ -18,6 +18,10 @@ use state::{Hit, Pending, State};
 
 slint::include_modules!();
 
+/// The app id: the desktop entry, icon, AppStream file and Flatpak are named after it, and the window
+/// carries it so Wayland and X11 desktops match the window to its launcher icon.
+pub const APP_ID: &str = "io.github.bolaji927.OpenBoard";
+
 /// A UI icon by name, for search results built in Rust.
 pub fn ui_icon(ui: &MainWindow, name: &str) -> Image {
     let icons = ui.global::<Icons>();
@@ -36,10 +40,13 @@ pub fn ui_icon(ui: &MainWindow, name: &str) -> Image {
     }
 }
 
+/// The data file: OPENBOARD_STORE, else the core's default (which knows about Flatpak).
+fn store_path() -> std::path::PathBuf {
+    std::env::var_os("OPENBOARD_STORE").map(Into::into).unwrap_or_else(openboard_core::cli::default_store_path)
+}
+
 fn open_store() -> Result<(std::sync::Arc<ProjectStore>, String), String> {
-    let path = std::env::var("OPENBOARD_STORE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| openboard_core::cli::default_store_path());
+    let path = store_path();
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
     }
@@ -85,6 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select();
     }
     let ui = MainWindow::new()?;
+    let _ = slint::set_xdg_app_id(APP_ID);
     let mut initial = State::new(store, path, Settings::load());
     // Open where the last session left off.
     let last = initial.settings.last_project_id.clone();

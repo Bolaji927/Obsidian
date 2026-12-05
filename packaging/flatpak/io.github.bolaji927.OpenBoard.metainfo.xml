@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bolaji927.OpenBoard</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>OpenBoard</name>
+  <summary>Plan, organize, and execute your own projects</summary>
+  <developer id="io.github.bolaji927">
+    <name>OpenBoard contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      A small, native project manager for one person, with room for your AI agents. No accounts,
+      no cloud: your data stays in one file on your computer, and you can export it as JSON
+      whenever you like.
+    </p>
+    <ul>
+      <li>Kanban or List, with your own lanes; drag a card and the lane makes room</li>
+      <li>Work items with ids like WEB-12, types, priorities, colored labels, due dates, and modules</li>
+      <li>A task panel with the full history of every change</li>
+      <li>Projects as spaces, each with its own colors and icon</li>
+      <li>Home: what is overdue, due this week, and in progress across every project</li>
+      <li>Search across every project, and a daily JSON backup</li>
+      <li>The openboard command and its MCP server let AI agents read and change work items</li>
+    </ul>
+    <p>
+      A Linux port of OpenBoard for macOS, sharing its Rust core and data format.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.bolaji927.OpenBoard.desktop</launchable>
+  <provides>
+    <binary>openboard-app</binary>
+    <binary>openboard</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/Bolaji927/Obsidian/tree/claude/openboard-linux</url>
+  <url type="vcs-browser">https://github.com/Bolaji927/Obsidian/tree/claude/openboard-linux</url>
+
+  <categories>
+    <category>Office</category>
+    <category>ProjectManagement</category>
+  </categories>
+  <keywords>
+    <keyword>kanban</keyword>
+    <keyword>tasks</keyword>
+    <keyword>todo</keyword>
+    <keyword>board</keyword>
+  </keywords>
+
+  <requires>
+    <display_length compare="ge">760</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-05">
+      <description>
+        <p>First Linux release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

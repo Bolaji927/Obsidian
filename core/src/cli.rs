@@ -90,15 +90,18 @@ fn default_store() -> String {
 /// Where the app and the `openboard` command keep their data unless `--store` says otherwise.
 /// macOS: `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`.
 /// Linux and others: `$XDG_DATA_HOME/OpenBoard/OpenBoard.sqlite`, else `~/.local/share/OpenBoard/…`.
+/// Inside a Flatpak, `XDG_DATA_HOME` points into the sandbox (`~/.var/app/…`), so the host's data
+/// folder is used instead (the Flatpak shares `xdg-data/OpenBoard`): the app, the command in the
+/// sandbox, and a command installed outside it all see the same data.
 pub fn default_store_path() -> PathBuf {
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+    let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let folder = if cfg!(target_os = "macos") {
         home.join("Library/Application Support")
+    } else if std::env::var_os("FLATPAK_ID").is_some() {
+        absolute("HOST_XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"))
     } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".local/share"))
+        absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"))
     };
     folder.join("OpenBoard/OpenBoard.sqlite")
 }

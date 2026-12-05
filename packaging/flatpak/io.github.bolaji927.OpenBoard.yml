@@ -1,0 +1,55 @@
+# Flatpak manifest for OpenBoard for Linux.
+#
+# Build and install for the current user (needs flatpak-builder and Flathub):
+#   flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+#       build-dir packaging/flatpak/io.github.bolaji927.OpenBoard.yml
+# Make a single-file bundle to share:
+#   flatpak build-bundle ~/.local/share/flatpak/repo OpenBoard.flatpak io.github.bolaji927.OpenBoard
+#
+# The build runs offline: every crate is listed in cargo-sources.json, written from Cargo.lock by
+# cargo-sources.py. Run that script again whenever Cargo.lock changes.
+
+id: io.github.bolaji927.OpenBoard
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: openboard-app
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Only for the optional GPU renderer (SLINT_BACKEND=winit-femtovg); the default draws on the CPU.
+  - --device=dri
+  # The data folder outside the sandbox, so the app and an `openboard` command installed on the
+  # host share one data file (see core/src/cli.rs, default_store_path).
+  - --filesystem=xdg-data/OpenBoard:create
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/openboard/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+modules:
+  - name: openboard
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --bins
+      - install -Dm755 target/release/openboard-app /app/bin/openboard-app
+      # The agent command: flatpak run --command=openboard io.github.bolaji927.OpenBoard mcp
+      - install -Dm755 target/release/openboard /app/bin/openboard
+      - install -Dm644 packaging/${FLATPAK_ID}.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 packaging/${FLATPAK_ID}.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 packaging/flatpak/${FLATPAK_ID}.metainfo.xml /app/share/metainfo/${FLATPAK_ID}.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - build-dir
+          - .flatpak-builder
+      - cargo-sources.json

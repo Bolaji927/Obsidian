@@ -35,6 +35,34 @@ This builds the app and installs `openboard-app` and the `openboard` agent comma
 
 To run without installing: `cargo run --release -p openboard`.
 
+### Flatpak
+
+Every push builds a Flatpak bundle in GitHub Actions (the **Flatpak** workflow). Download
+`OpenBoard.flatpak` from a run's artifacts, then:
+
+```bash
+flatpak install --user OpenBoard.flatpak
+```
+
+```bash
+flatpak run io.github.bolaji927.OpenBoard
+```
+
+Or build it yourself with `flatpak-builder` (it needs the Flathub remote for the runtime):
+
+```bash
+flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+    build-dir packaging/flatpak/io.github.bolaji927.OpenBoard.yml
+```
+
+The Flatpak keeps its data in the same place as a normal install, `~/.local/share/OpenBoard`, so the
+app and an `openboard` command outside the sandbox see the same data. The agent command ships inside
+too: `flatpak run --command=openboard io.github.bolaji927.OpenBoard mcp`.
+
+The build runs offline from `packaging/flatpak/cargo-sources.json`, the list of every crate in
+`Cargo.lock`. After changing dependencies, run `python3 packaging/flatpak/cargo-sources.py`; CI
+fails if the list is out of date.
+
 Moving from the Mac? Export from the Mac app (File › Export), then
 `openboard-app --import OpenBoard.json`, or use Import in Settings › Data.
 
@@ -90,7 +118,7 @@ Rust core (core/)                models, rules, SQLite, search, export/import, t
   app's SF Symbol names, so icons carry over between the two apps. `app/icons/project-map.txt`
   maps each one to a Lucide icon.
 
-Data lives in `$XDG_DATA_HOME/OpenBoard/OpenBoard.sqlite` (usually
+Data lives in `$XDG_DATA_HOME/OpenBoard/OpenBoard.sqlite` (also under Flatpak; usually
 `~/.local/share/OpenBoard/OpenBoard.sqlite`); settings in `~/.config/OpenBoard/settings.json`.
 Set `OPENBOARD_STORE` to use another data file.
 
