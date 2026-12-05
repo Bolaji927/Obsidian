@@ -7,17 +7,19 @@ so it opens full-screen like an app. Nothing is exposed to the internet.
 
 Every device sees the same data. A change on your phone shows on your laptop within a second.
 
-## The quick way: one command over SSH
+## The quick way: one command
 
-From a Mac or Linux computer that can reach the TrueNAS box (SSH enabled under **System › Services**):
+SSH in to the TrueNAS box (turn SSH on under **System › Services**), or open **System › Shell** in its
+web interface, and run:
 
 ```bash
-packaging/truenas/install.sh truenas_admin@truenas.local tank
+curl -fsSLO https://raw.githubusercontent.com/Bolaji927/Obsidian/claude/openboard-linux/packaging/truenas/install.sh && bash install.sh
 ```
 
-Use your box's address and your pool's name. It creates the datasets, installs the app with a fresh
-random access token, and prints a Tailscale link: open it to add the box to your tailnet, so no auth key
-is needed. Then do step 1's DNS settings below and go to step 4. Running it again updates the app.
+It finds your pool (or asks which one, if you have several), creates the datasets, installs the app with
+a fresh random access token, and prints a Tailscale link: open it to add the box to your tailnet, so no
+auth key is needed. Then do step 1's DNS settings below and go to step 4. Running it again updates the
+app. From another computer instead: `bash install.sh truenas_admin@<truenas-address> [pool]`.
 
 The rest of this page is the same thing by hand, in the TrueNAS web interface.
 

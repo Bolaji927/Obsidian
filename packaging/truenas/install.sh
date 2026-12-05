@@ -1,51 +1,84 @@
 #!/usr/bin/env bash
-# Installs OpenBoard on a TrueNAS SCALE box (24.10 or later) over SSH, from any Mac or Linux computer
-# that can reach it.
+# Installs OpenBoard on TrueNAS SCALE 24.10 or later (HexOS included).
 #
-#   ./install.sh truenas_admin@truenas.local            # pool "tank"
-#   ./install.sh truenas_admin@192.168.1.20 mypool       # another pool
+# Run it either way:
+#   on the TrueNAS box itself (in an SSH session or System › Shell):
+#     bash install.sh                 # finds your pool by itself
+#     bash install.sh mypool          # or name it
+#   from a Mac or Linux computer that can reach the box:
+#     bash install.sh truenas_admin@192.168.1.20 [mypool]
 #
-# What it does, on the TrueNAS box:
+# What it does on the TrueNAS box:
 #   1. creates the datasets <pool>/apps/openboard/data (owned by apps, 568) and .../tailscale
-#   2. installs the custom app "openboard" from docker-compose.yml next to this script, with a fresh
-#      random access token for the web app
+#   2. installs the custom app "openboard" from docker-compose.yml, with a fresh random access token
 #   3. waits for Tailscale to start and prints the link that adds the box to your tailnet
 #
-# No Tailscale auth key is needed: you sign the machine in once with the printed link. Nothing secret is
-# written to this computer or to the repository. The SSH user needs sudo (truenas_admin has it).
+# No Tailscale auth key is needed. Nothing secret is written to the repository. It needs sudo
+# (truenas_admin has it). Running it again updates the app and keeps your data, with a new token.
 set -euo pipefail
 
-host="${1:?usage: ./install.sh user@truenas-host [pool]}"
-pool="${2:-tank}"
-base="$pool/apps/openboard"
 here="$(cd "$(dirname "$0")" && pwd)"
-token="$(openssl rand -hex 24)"
+compose_url="https://raw.githubusercontent.com/Bolaji927/Obsidian/claude/openboard-linux/packaging/truenas/docker-compose.yml"
 
-compose="$(sed \
-  -e "s#/mnt/tank/apps/openboard#/mnt/$base#g" \
-  -e "s#TS_AUTHKEY: tskey-auth-REPLACE-ME#TS_AUTHKEY: \"\"#" \
-  -e "s#OPENBOARD_TOKEN: REPLACE-WITH-A-LONG-RANDOM-PASSWORD#OPENBOARD_TOKEN: $token#" \
-  "$here/docker-compose.yml")"
+# The first argument is a host when it has an @ in it; otherwise everything happens right here.
+host=""
+if [[ "${1:-}" == *@* ]]; then
+  host="$1"
+  shift
+fi
+pool="${1:-}"
+
+if [[ -z "$host" ]] && ! command -v midclt >/dev/null 2>&1; then
+  echo "This computer isn't a TrueNAS box. Either run this on the TrueNAS (in an SSH session), or name it:" >&2
+  echo "  bash install.sh truenas_admin@<truenas-address>" >&2
+  exit 1
+fi
+
+if [[ -f "$here/docker-compose.yml" ]]; then
+  compose="$(cat "$here/docker-compose.yml")"
+else
+  compose="$(curl -fsSL "$compose_url")"
+fi
+
+token="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d " \n")"
+compose="${compose//tskey-auth-REPLACE-ME/\"\"}"
+compose="${compose//REPLACE-WITH-A-LONG-RANDOM-PASSWORD/$token}"
+compose_b64="$(printf '%s' "$compose" | base64 | tr -d '\n')"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-compose_b64="$(printf '%s' "$compose" | base64 | tr -d '\n')"
 
-# The script that runs on the TrueNAS box, as root.
+# The part that runs on the TrueNAS box, as root.
 cat > "$work/remote.sh" <<REMOTE
 set -euo pipefail
-if ! zfs list "$pool" >/dev/null 2>&1; then echo "There's no pool called '$pool'." >&2; exit 1; fi
-zfs create -p "$base/data"
-zfs create -p "$base/tailscale"
-chown 568:568 "/mnt/$base/data"
-chmod 700 "/mnt/$base/tailscale"
-echo "$compose_b64" | base64 -d > /tmp/openboard-compose.yml
+pool="$pool"
+if [ -z "\$pool" ]; then
+  pools=\$(zpool list -H -o name | grep -vx 'boot-pool' || true)
+  if [ "\$(printf '%s\n' "\$pools" | grep -c .)" != 1 ]; then
+    echo "Which pool should OpenBoard use? Run it again with one of these at the end:" >&2
+    printf '  %s\n' \$pools >&2
+    exit 1
+  fi
+  pool="\$pools"
+fi
+if ! zfs list "\$pool" >/dev/null 2>&1; then
+  echo "There's no pool called '\$pool'. Pools: \$(zpool list -H -o name | tr '\n' ' ')" >&2
+  exit 1
+fi
+base="\$pool/apps/openboard"
+echo "Using pool \$pool: data goes to /mnt/\$base"
+zfs create -p "\$base/data"
+zfs create -p "\$base/tailscale"
+chown 568:568 "/mnt/\$base/data"
+chmod 700 "/mnt/\$base/tailscale"
+echo "$compose_b64" | base64 -d | sed "s#/mnt/tank/apps/openboard#/mnt/\$base#g" > /tmp/openboard-compose.yml
 
 if midclt call app.query '[["name","=","openboard"]]' | grep -q '"name"'; then
-  echo "OpenBoard is already installed; updating it."
+  echo "OpenBoard is already installed; updating it…"
   python3 -c 'import json; print(json.dumps({"custom_compose_config_string": open("/tmp/openboard-compose.yml").read()}))' > /tmp/openboard-call.json
   midclt call -j app.update openboard "\$(cat /tmp/openboard-call.json)" >/dev/null
 else
+  echo "Installing the app (downloading its images can take a minute)…"
   python3 -c 'import json; print(json.dumps({"app_name": "openboard", "custom_app": True, "custom_compose_config_string": open("/tmp/openboard-compose.yml").read()}))' > /tmp/openboard-call.json
   midclt call -j app.create "\$(cat /tmp/openboard-call.json)" >/dev/null
 fi
@@ -65,12 +98,17 @@ done
 docker ps --filter name=openboard --format '  {{.Names}}: {{.Status}}'
 REMOTE
 
-echo "Installing OpenBoard on $host (datasets under $base)…"
-# One SSH connection for both steps, so the password is asked for once.
-ssh_opts=(-o ControlMaster=auto -o "ControlPath=/tmp/openboard-ssh-%C" -o ControlPersist=120)
-scp -q "${ssh_opts[@]}" "$work/remote.sh" "$host:/tmp/openboard-install.sh"
-ssh -t "${ssh_opts[@]}" "$host" "sudo bash /tmp/openboard-install.sh"
-ssh "${ssh_opts[@]}" -O exit "$host" 2>/dev/null || true
+if [[ -z "$host" ]]; then
+  echo "Installing OpenBoard on this TrueNAS…"
+  if [[ "$(id -u)" == 0 ]]; then bash "$work/remote.sh"; else sudo bash "$work/remote.sh"; fi
+else
+  echo "Installing OpenBoard on $host…"
+  # One SSH connection for both steps, so the password is asked for once.
+  ssh_opts=(-o ControlMaster=auto -o "ControlPath=/tmp/openboard-ssh-%C" -o ControlPersist=120)
+  scp -q "${ssh_opts[@]}" "$work/remote.sh" "$host:/tmp/openboard-install.sh"
+  ssh -t "${ssh_opts[@]}" "$host" "sudo bash /tmp/openboard-install.sh"
+  ssh "${ssh_opts[@]}" -O exit "$host" 2>/dev/null || true
+fi
 
 cat <<DONE
 
