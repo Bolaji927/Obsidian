@@ -1,4 +1,5 @@
-//! App settings, kept as JSON in `$XDG_CONFIG_HOME/OpenBoard/settings.json` (else `~/.config/…`).
+//! App settings, kept as JSON in `$XDG_CONFIG_HOME/OpenBoard/settings.json` (else `~/.config/…`), in
+//! `%APPDATA%\OpenBoard` on Windows, or in the portable `OpenBoard Data` folder (see `paths.rs`).
 //! Keys and values match the Mac app's settings where they overlap.
 
 use std::path::PathBuf;
@@ -67,12 +68,7 @@ pub const ACCENTS: [&str; 9] = ["indigo", "blue", "purple", "pink", "red", "oran
 
 impl Settings {
     fn path() -> PathBuf {
-        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".config"))
-            .join("OpenBoard/settings.json")
+        crate::paths::settings_file()
     }
 
     pub fn load() -> Settings {

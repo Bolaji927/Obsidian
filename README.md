@@ -1,4 +1,4 @@
-# OpenBoard for Linux
+# OpenBoard for Linux (and Windows)
 
 **Plan. Organize. Execute.** A small, native project manager for one person, now on Linux, with room
 for your AI agents.
@@ -63,6 +63,22 @@ too: `flatpak run --command=openboard io.github.bolaji927.OpenBoard mcp`.
 The build runs offline from `packaging/flatpak/cargo-sources.json`, the list of every crate in
 `Cargo.lock`. After changing dependencies, run `python3 packaging/flatpak/cargo-sources.py`; CI
 fails if the list is out of date.
+
+### Windows (portable, no installer)
+
+Every push builds a portable Windows version in GitHub Actions (the **Windows** workflow). Download
+`OpenBoard-Windows-portable` from a run's artifacts, unzip it anywhere you can write to (Documents, a
+USB stick), and run `OpenBoard.exe`. It needs no installer and no administrator rights.
+
+The app keeps everything (data file, settings, backups, the offline copy of a server's data) in the
+`OpenBoard Data` folder next to `OpenBoard.exe`, and nothing in the registry. Without that folder it uses
+`%APPDATA%\OpenBoard`. The exe isn't signed, so SmartScreen asks once: **More info › Run anyway**. Sync
+works as on Linux (Settings › Sync), provided the computer can reach the server: for a server on your
+tailnet, that means Tailscale running on it.
+
+To build it yourself on Windows: `cargo build --release -p openboard` (Rust with the MSVC toolchain).
+The window app is `target\release\openboard-app.exe`; create an `OpenBoard Data` folder next to it to
+make it portable.
 
 ### Server and web app (TrueNAS, Tailscale, phone)
 

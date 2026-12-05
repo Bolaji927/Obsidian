@@ -1,0 +1,68 @@
+# Builds the portable Windows version: OpenBoard.exe next to an "OpenBoard Data" folder, which keeps
+# the data, settings and backups beside it. No installer and no administrator rights needed.
+# Download "OpenBoard-Windows-portable" from a run's artifacts, unzip it anywhere, run OpenBoard.exe.
+name: Windows
+
+on:
+  push:
+    branches: [claude/openboard-linux]
+    paths:
+      - "app/**"
+      - "core/**"
+      - "packaging/windows/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/windows.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        run: cargo test -p openboard-core -p openboard
+
+      - name: Build
+        run: cargo build --release -p openboard
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "OpenBoard/OpenBoard Data" | Out-Null
+          Copy-Item target/release/openboard-app.exe OpenBoard/OpenBoard.exe
+          Copy-Item packaging/windows/README.txt OpenBoard/README.txt
+          Copy-Item packaging/windows/DATA-FOLDER.txt "OpenBoard/OpenBoard Data/README.txt"
+          Copy-Item LICENSE OpenBoard/LICENSE.txt
+          Get-ChildItem -Recurse OpenBoard | Select-Object FullName, Length
+
+      - name: Start it once
+        shell: pwsh
+        run: |
+          # Runs from the package folder, so it must keep its data in "OpenBoard Data" next to it.
+          $app = Start-Process -FilePath OpenBoard/OpenBoard.exe -WorkingDirectory OpenBoard -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "OpenBoard.exe quit after starting (exit code $($app.ExitCode))." }
+          Stop-Process -Id $app.Id
+          $app.WaitForExit(10000) | Out-Null
+          if (-not (Test-Path "OpenBoard/OpenBoard Data/OpenBoard.sqlite")) { throw "No data file in OpenBoard Data." }
+          Get-ChildItem "OpenBoard/OpenBoard Data"
+          # Ship a clean folder.
+          Get-ChildItem "OpenBoard/OpenBoard Data" -Exclude README.txt | Remove-Item -Recurse -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-Windows-portable
+          path: OpenBoard/

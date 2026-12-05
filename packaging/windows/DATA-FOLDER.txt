@@ -1,0 +1,5 @@
+OpenBoard keeps its data here: OpenBoard.sqlite (your projects and work items), settings.json,
+Backups (a JSON export once a day; the last 14 are kept), and server-copy.json when it syncs with
+a server. Keep this folder next to OpenBoard.exe.
+
+settings.json holds your server's access token if you set one up, so keep this folder private.

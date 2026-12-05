@@ -1,10 +1,14 @@
-//! OpenBoard for Linux: a native Slint window over the OpenBoard core, the same Rust library and
-//! SQLite file the Mac app and the `openboard` agent command use.
+//! OpenBoard for Linux and Windows: a native Slint window over the OpenBoard core, the same Rust
+//! library and SQLite file the Mac app and the `openboard` agent command use.
+
+// On Windows, a window app: no console window opens behind it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod backend;
 mod backup;
 mod dates;
 mod icons;
+mod paths;
 mod settings;
 mod state;
 
@@ -41,13 +45,8 @@ pub fn ui_icon(ui: &MainWindow, name: &str) -> Image {
     }
 }
 
-/// The data file: OPENBOARD_STORE, else the core's default (which knows about Flatpak).
-fn store_path() -> std::path::PathBuf {
-    std::env::var_os("OPENBOARD_STORE").map(Into::into).unwrap_or_else(openboard_core::cli::default_store_path)
-}
-
 fn open_store() -> Result<(std::sync::Arc<ProjectStore>, String), String> {
-    let path = store_path();
+    let path = paths::data_file();
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|e| format!("Can't create {}: {e}", folder.display()))?;
     }
@@ -62,6 +61,12 @@ fn main() -> Result<(), slint::PlatformError> {
         Ok(opened) => opened,
         Err(message) => {
             eprintln!("openboard: {message}");
+            // Started from a launcher there is no terminal to read that in.
+            let _ = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("OpenBoard")
+                .set_description(&message)
+                .show();
             std::process::exit(1);
         }
     };
@@ -565,7 +570,7 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_open_data_folder, |s, ui| {
         if let Some(folder) = std::path::Path::new(&s.store_path).parent()
-            && std::process::Command::new("xdg-open").arg(folder).spawn().is_err()
+            && !paths::reveal(folder)
         {
             State::toast(&ui, format!("Your data is in {}", folder.display()));
         }

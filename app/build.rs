@@ -23,4 +23,16 @@ fn main() {
     std::fs::write(out, code).unwrap();
     println!("cargo:rerun-if-changed=icons/project-map.txt");
     println!("cargo:rerun-if-changed=ui");
+
+    // The icon Windows shows for OpenBoard.exe in Explorer and the taskbar.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=../packaging/windows/OpenBoard.ico");
+        let mut resource = winresource::WindowsResource::new();
+        resource
+            .set_icon("../packaging/windows/OpenBoard.ico")
+            .set("ProductName", "OpenBoard")
+            .set("FileDescription", "OpenBoard")
+            .set("LegalCopyright", "MIT License");
+        resource.compile().expect("Windows resources failed to compile");
+    }
 }

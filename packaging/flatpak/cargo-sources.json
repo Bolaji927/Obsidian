@@ -7724,6 +7724,19 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/winresource/winresource-0.1.34.crate",
+    "sha256": "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b",
+    "dest": "cargo/vendor/winresource-0.1.34"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b\", \"files\": {}}",
+    "dest": "cargo/vendor/winresource-0.1.34",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
     "url": "https://static.crates.io/crates/write-fonts/write-fonts-0.50.0.crate",
     "sha256": "cae90d1d9f6d1d36ef116b0b1e651a6d7c12ba925439d4d06ff9adc94662a3d8",
     "dest": "cargo/vendor/write-fonts-0.50.0"

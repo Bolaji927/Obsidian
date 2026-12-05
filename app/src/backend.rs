@@ -9,7 +9,6 @@
 //! be reached; changes need the server.
 
 use std::io::BufRead;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -311,15 +310,6 @@ pub fn normalize_url(url: &str) -> String {
     }
 }
 
-fn cache_path() -> PathBuf {
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".cache"))
-        .join("OpenBoard/server-copy.json")
-}
-
 impl Remote {
     /// Connects to a server: checks the address and token, and fetches its state. With
     /// `allow_offline`, a server that can't be reached still gives a Remote, working from the copy
@@ -377,7 +367,7 @@ impl Remote {
             }
             Err(error) => {
                 let unreachable = !remote.online.load(Ordering::Relaxed);
-                let saved = std::fs::read_to_string(cache_path())
+                let saved = std::fs::read_to_string(crate::paths::server_copy_file())
                     .ok()
                     .and_then(|text| serde_json::from_str::<(String, Snapshot)>(&text).ok())
                     .filter(|(saved_url, _)| *saved_url == url);
@@ -442,7 +432,7 @@ impl Remote {
         let snapshot: Snapshot =
             serde_json::from_str(&text).map_err(|e| failure(format!("The server sent something unexpected: {e}")))?;
         // Keep a copy on disk, so the app opens with your work items when the server is away.
-        let path = cache_path();
+        let path = crate::paths::server_copy_file();
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
