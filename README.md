@@ -132,6 +132,23 @@ tokens can use your work items but can't change the login. Five wrong tries from
 out for 15 minutes. Forgot the password? **Forgot your password?** on the sign-in page sets a new one
 with the access token, and signs out every browser.
 
+### Templates
+
+Save a board to start new projects from, or a module with its work items to reuse on any board:
+
+- **Board template**: **Save board as template** in a project's menu keeps its lanes, labels, modules
+  and their work items, the other work items, and its look. **New project** then offers **Start from**
+  with your board templates.
+- **Module template**: the template button on a module (Modules page), or **Save as template…** in its
+  menu in the web app. **From template** on any board's Modules page adds it there, with its work items
+  and the labels they use (lanes and labels match by name; a board template adds all its modules).
+
+Templates start work fresh: in progress and done items go to To Do, and due dates aren't kept. They're
+listed in the web app under **Templates** (⌘K, or the Projects list) and in the desktop app under
+**Settings › Data**, to rename or delete; they travel in full exports. Agents use `list_templates`,
+`save_template`, `create_project_from_template` and `add_template_to_project`, and the command
+`openboard templates`, `save-template`, `new-project` and `use-template`.
+
 ### Read-only share links
 
 **Share read-only link…** in a project's menu (or ⌘K) makes a link to that one board for someone

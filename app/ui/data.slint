@@ -147,6 +147,14 @@ export struct LaneChoice {
     status: int,
 }
 
+// A saved template: a whole board, or one module with its work items.
+export struct TemplateItem {
+    id: string,
+    name: string,
+    board: bool,
+    summary: string,
+}
+
 export struct IconChoice {
     name: string,
     icon: image,
@@ -233,6 +241,10 @@ export global App {
     in-out property <bool> auto-backup: true;
     in-out property <bool> new-task-top: false;
     in-out property <int> accent-index: 2;
+    // Templates: all of them, and split by kind for the pickers.
+    in-out property <[TemplateItem]> templates;
+    in-out property <[TemplateItem]> board-templates;
+    in-out property <[TemplateItem]> module-templates;
 }
 
 export global Api {
@@ -288,6 +300,13 @@ export global Api {
     callback create-module(string, string);
     callback rename-module(string, string, string);
     callback delete-module(string);
+
+    // Templates
+    callback save-board-template();
+    callback save-module-template(string);
+    callback create-project-from-template(string, string, string);
+    callback add-template(string);
+    callback delete-template(string);
 
     // Projects
     callback create-project(string, string, string, string);

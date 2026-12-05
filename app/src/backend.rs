@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use openboard_core::{
     CoreError, ImportMode, ImportSummary, Lane, Module, NewProject, Pin, PinKind, Project, ProjectStore, SearchResults,
-    TaskChange, TaskItem, TaskLabel, TaskStatus,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,9 @@ impl Store {
     pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
         either!(self, s => s.pins(project_id), r => r.read(|d| sorted(&d.pins, |p| p.project_id == project_id, |p| p.sort_order)))
     }
+    pub fn templates(&self) -> Result<Vec<Template>, CoreError> {
+        either!(self, s => s.templates(), r => r.read(|d| d.templates.clone()))
+    }
     pub fn archived_tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
         either!(self, s => s.archived_tasks(project_id), r => r.ask("archived_tasks", json!({ "project_id": project_id })))
     }
@@ -181,6 +184,26 @@ impl Store {
     }
     pub fn delete_label(&self, id: String) -> Result<(), CoreError> {
         either!(self, s => s.delete_label(id), r => r.act_unit("delete_label", json!({ "id": id })))
+    }
+    pub fn save_board_template(&self, project_id: String, name: String) -> Result<Template, CoreError> {
+        either!(self, s => s.save_board_template(project_id, name, String::new()), r => r.act("save_board_template", json!({ "id": project_id, "name": name })))
+    }
+    pub fn save_module_template(&self, module_id: String, name: String) -> Result<Template, CoreError> {
+        either!(self, s => s.save_module_template(module_id, name, String::new()), r => r.act("save_module_template", json!({ "id": module_id, "name": name })))
+    }
+    pub fn create_project_from_template(
+        &self,
+        template_id: String,
+        name: String,
+        key: String,
+    ) -> Result<Project, CoreError> {
+        either!(self, s => s.create_project_from_template(template_id, name, key), r => r.act("create_project_from_template", json!({ "template_id": template_id, "name": name, "key": key })))
+    }
+    pub fn add_template_to_project(&self, template_id: String, project_id: String) -> Result<Vec<Module>, CoreError> {
+        either!(self, s => s.add_template_to_project(template_id, project_id), r => r.act("add_template_to_project", json!({ "template_id": template_id, "project_id": project_id })))
+    }
+    pub fn delete_template(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_template(id), r => r.act_unit("delete_template", json!({ "id": id })))
     }
     pub fn create_module(&self, project_id: String, name: String, description: String) -> Result<Module, CoreError> {
         either!(self, s => s.create_module(project_id, name, description), r => r.act("create_module", json!({ "project_id": project_id, "name": name, "description": description })))
@@ -280,6 +303,9 @@ struct Snapshot {
     modules: Vec<Module>,
     tasks: Vec<TaskItem>,
     pins: Vec<Pin>,
+    /// Older servers don't send templates.
+    #[serde(default)]
+    templates: Vec<Template>,
     revision: i64,
 }
 
@@ -679,6 +705,15 @@ mod tests {
             store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         fields.sort();
         assert_eq!(fields, ["created", "notes"], "only the notes were sent");
+        // Templates, saved and used through the server.
+        let template = store.save_board_template(project.id.clone(), "Desktop template".into()).unwrap();
+        assert!(store.templates().unwrap().iter().any(|t| t.id == template.id), "reads see the new template");
+        let copy =
+            store.create_project_from_template(template.id.clone(), "From a template".into(), "".into()).unwrap();
+        assert_eq!(store.tasks(copy.id.clone()).unwrap()[0].title, "From the desktop");
+        store.delete_project(copy.id).unwrap();
+        store.delete_template(template.id.clone()).unwrap();
+        assert!(!store.templates().unwrap().iter().any(|t| t.id == template.id));
         store.delete_project(project.id.clone()).unwrap();
         assert!(!store.projects(true).unwrap().iter().any(|p| p.id == project.id));
     }

@@ -406,6 +406,27 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         );
     });
 
+    // Templates
+    on!(on_save_board_template, |s, ui| {
+        s.save_board_template(&ui);
+    });
+    on!(on_save_module_template, |s, ui, id: SharedString| {
+        s.save_module_template(&ui, &id);
+    });
+    on!(on_create_project_from_template, |s, ui, template: SharedString, name: SharedString, key: SharedString| {
+        s.create_project_from_template(&ui, &template, &name, &key);
+    });
+    on!(on_add_template, |s, ui, id: SharedString| {
+        s.add_template(&ui, &id);
+    });
+    on!(on_delete_template, |s, ui, id: SharedString| {
+        s.ask(
+            &ui,
+            Pending::Template(id.to_string()),
+            "The template will be deleted. Projects made from it stay.".into(),
+        );
+    });
+
     // Projects
     on!(on_create_project, |s, ui, name: SharedString, key: SharedString, _icon: SharedString, color: SharedString| {
         s.create_project(&ui, &name, &key, &color);

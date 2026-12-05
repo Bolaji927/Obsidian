@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Colors, Tokens } from "theme.slint";
 import { Icons } from "icons.slint";
-import { App, Api, CardItem, ProjectItem, ModuleItem, LabelItem } from "data.slint";
+import { App, Api, CardItem, ProjectItem, ModuleItem, LabelItem, TemplateItem } from "data.slint";
 import { Icon, ProjectGlyph, Button, IconButton, Panel, ProgressBar, EmptyText, InlineField, PopupSurface, MenuRow, MenuSeparator, Chip, PriorityIcon } from "components.slint";
 import { TaskRow, Board, ListLayout } from "board.slint";
 
@@ -256,6 +256,13 @@ component ProjectMenu inherits PopupWindow {
                 icon: Icons.palette;
                 shortcut: "Ctrl Shift T";
                 clicked => { root.edit-theme(); }
+            }
+
+            MenuRow {
+                text: "Save board as template";
+                has-icon: true;
+                icon: Icons.layout-template;
+                clicked => { Api.save-board-template(); }
             }
 
             MenuRow {
@@ -713,10 +720,12 @@ component NameRow inherits Rectangle {
     in property <color> tint;
     in property <bool> pinned;
     in property <bool> can-pin: false;
+    in property <bool> can-template: false;
     callback open();
     callback rename(string);
     callback remove();
     callback pin();
+    callback template();
     callback recolor();
     property <bool> renaming: false;
     height: 50px;
@@ -793,6 +802,12 @@ component NameRow inherits Rectangle {
             vertical-alignment: center;
         }
 
+        if can-template: IconButton {
+            icon: Icons.layout-template;
+            tooltip: "Save as template";
+            y: (parent.height - self.height) / 2;
+            clicked => { root.template(); }
+        }
         if can-pin: IconButton {
             icon: pinned ? Icons.pin-off : Icons.pin;
             tooltip: pinned ? "Unpin" : "Pin to sidebar";
@@ -815,8 +830,36 @@ component NameRow inherits Rectangle {
     }
 }
 
+// Templates to add to this board: module templates, then every module of a board template.
+component TemplateMenu inherits PopupWindow {
+    width: 260px;
+    PopupSurface {
+        VerticalLayout {
+            padding: 5px;
+            for t in App.module-templates: MenuRow {
+                text: t.name;
+                has-icon: true;
+                icon: Icons.package;
+                clicked => { Api.add-template(t.id); }
+            }
+            if App.module-templates.length > 0 && App.board-templates.length > 0: MenuSeparator { }
+            for t in App.board-templates: MenuRow {
+                text: "All modules of " + t.name;
+                has-icon: true;
+                icon: Icons.layout-template;
+                clicked => { Api.add-template(t.id); }
+            }
+        }
+    }
+}
+
 export component ModulesPage inherits Rectangle {
     property <bool> adding: false;
+    templates := TemplateMenu {
+        x: root.width - self.width - 24px;
+        y: 56px;
+    }
+
     ScrollView {
         VerticalLayout {
             padding: 24px;
@@ -830,6 +873,18 @@ export component ModulesPage inherits Rectangle {
                     font-size: 12.5px;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                }
+
+                if App.templates.length > 0: Button {
+                    text: "From template";
+                    has-icon: true;
+                    icon: Icons.layout-template;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { templates.show(); }
+                }
+
+                Rectangle {
+                    width: 8px;
                 }
 
                 Button {
@@ -860,6 +915,8 @@ export component ModulesPage inherits Rectangle {
                 tint: App.project.color;
                 pinned: module.pinned;
                 can-pin: true;
+                can-template: true;
+                template => { Api.save-module-template(module.id); }
                 open => { Api.filter-by-module(module.id); }
                 rename(text) => { Api.rename-module(module.id, text, module.description); }
                 remove => { Api.delete-module(module.id); }

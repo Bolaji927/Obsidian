@@ -332,6 +332,9 @@ export component NewTaskSheet inherits Rectangle {
 
 export component NewProjectSheet inherits Rectangle {
     property <string> chosen: "indigo";
+    // A board template to start from, or none for a blank board.
+    property <string> template;
+    property <string> template-summary;
     property <string> key;
     property <bool> key-edited: false;
     Scrim {
@@ -354,7 +357,11 @@ export component NewProjectSheet inherits Rectangle {
             init => { self.start-editing(); }
             accepted(text) => {
                 if text != "" {
-                    Api.create-project(text, root.key, "", root.chosen);
+                    if root.template != "" {
+                        Api.create-project-from-template(root.template, text, root.key);
+                    } else {
+                        Api.create-project(text, root.key, "", root.chosen);
+                    }
                     App.new-project-open = false;
                 }
             }
@@ -376,11 +383,43 @@ export component NewProjectSheet inherits Rectangle {
             changed text => { root.key-edited = true; }
         }
 
-        FieldLabel {
+        if App.board-templates.length > 0: FieldLabel {
+            text: "Start from";
+        }
+
+        if App.board-templates.length > 0: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button {
+                text: "Blank board";
+                active: root.template == "";
+                clicked => { root.template = ""; }
+            }
+
+            for t in App.board-templates: Button {
+                text: t.name;
+                has-icon: true;
+                icon: Icons.layout-template;
+                active: root.template == t.id;
+                clicked => {
+                    root.template = t.id;
+                    root.template-summary = t.summary;
+                }
+            }
+        }
+
+        if root.template != "": Text {
+            text: root.template-summary + ". Work in progress and done items start again in To Do; due dates aren't kept.";
+            color: Theme.text-2;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+
+        if root.template == "": FieldLabel {
             text: "Color";
         }
 
-        HorizontalLayout {
+        if root.template == "": HorizontalLayout {
             spacing: 8px;
             alignment: start;
             for token in Tokens.names: Swatch {
@@ -403,7 +442,11 @@ export component NewProjectSheet inherits Rectangle {
                 prominent: true;
                 enabled: name.text != "";
                 clicked => {
-                    Api.create-project(name.text, root.key, "", root.chosen);
+                    if root.template != "" {
+                        Api.create-project-from-template(root.template, name.text, root.key);
+                    } else {
+                        Api.create-project(name.text, root.key, "", root.chosen);
+                    }
                     App.new-project-open = false;
                 }
             }
@@ -815,6 +858,16 @@ export component SettingsSheet inherits Rectangle {
                             text: "Replace…";
                             destructive: true;
                             clicked => { Api.import-data(true); }
+                        }
+                    }
+
+                    for t in App.templates: SettingRow {
+                        label: (t.board ? "Board template: " : "Module template: ") + t.name;
+                        detail: t.summary;
+                        Button {
+                            text: "Delete";
+                            destructive: true;
+                            clicked => { Api.delete-template(t.id); }
                         }
                     }
 

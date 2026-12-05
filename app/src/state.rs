@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use openboard_core::{
     ImportMode, Lane, Module, NewProject, PinKind, Priority, Project, ProjectStore, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, ThemeMode,
+    TaskStatus, TemplateKind, ThemeMode,
 };
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
@@ -16,7 +16,7 @@ use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
     App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, ModuleItem, PinItem,
-    ProjectItem, SearchHit, TaskDetail, Theme,
+    ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
 };
 use crate::{dates, icons};
 
@@ -38,6 +38,7 @@ pub enum Pending {
     Module(String),
     Lane(String),
     Project(String),
+    Template(String),
 }
 
 pub struct State {
@@ -377,6 +378,7 @@ impl State {
         app.set_layout(if self.settings.work_layout == "list" { 1 } else { 0 });
 
         self.fill_sidebar(ui);
+        self.fill_templates(ui);
         self.fill_board(ui);
         if self.destination.is_none() {
             self.fill_home(ui, &all_tasks);
@@ -443,6 +445,71 @@ impl State {
         app.set_space_pins(model(pins));
         app.set_space_modules(model(modules.iter().map(|m| self.module_item(m, &tasks)).collect()));
         app.set_space_labels(model(labels.iter().map(|l| self.label_item(l, &tasks, None)).collect()));
+    }
+
+    fn fill_templates(&self, ui: &MainWindow) {
+        let items: Vec<TemplateItem> = self
+            .store
+            .templates()
+            .unwrap_or_default()
+            .iter()
+            .map(|t| {
+                let tasks = t.task_count();
+                let mut parts = vec![];
+                if t.kind == TemplateKind::Board {
+                    parts.push(plural(t.lanes.len() as u32, "lane", "lanes"));
+                    parts.push(plural(t.modules.len() as u32, "module", "modules"));
+                }
+                parts.push(plural(tasks as u32, "work item", "work items"));
+                if !t.labels.is_empty() {
+                    parts.push(plural(t.labels.len() as u32, "label", "labels"));
+                }
+                TemplateItem {
+                    id: t.id.clone().into(),
+                    name: t.name.clone().into(),
+                    board: t.kind == TemplateKind::Board,
+                    summary: parts.join(", ").into(),
+                }
+            })
+            .collect();
+        let app = ui.global::<App>();
+        app.set_board_templates(model(items.iter().filter(|t| t.board).cloned().collect()));
+        app.set_module_templates(model(items.iter().filter(|t| !t.board).cloned().collect()));
+        app.set_templates(model(items));
+    }
+
+    pub fn save_board_template(&mut self, ui: &MainWindow) {
+        let Some(project) = self.destination.as_ref().and_then(|id| self.project(id)).cloned() else { return };
+        if let Some(t) = Self::attempt(ui, self.store.save_board_template(project.id, project.name)) {
+            Self::toast(ui, format!("Saved the template {}. Start a project from it in New project.", t.name));
+        }
+    }
+
+    pub fn save_module_template(&mut self, ui: &MainWindow, module_id: &str) {
+        let Some(module) = self.modules.iter().find(|m| m.id == module_id).cloned() else { return };
+        if let Some(t) = Self::attempt(ui, self.store.save_module_template(module.id, module.name)) {
+            Self::toast(ui, format!("Saved the template {}. Add it to any board from its Modules page.", t.name));
+        }
+    }
+
+    pub fn create_project_from_template(&mut self, ui: &MainWindow, template: &str, name: &str, key: &str) {
+        let made = self.store.create_project_from_template(template.into(), name.into(), key.into());
+        if let Some(project) = Self::attempt(ui, made) {
+            self.destination = Some(project.id.clone());
+            self.space = Some(project.id);
+            self.page = 1;
+            self.selected_task = None;
+            self.clear_filters();
+        }
+    }
+
+    pub fn add_template(&mut self, ui: &MainWindow, template: &str) {
+        let Some(project) = self.destination.clone() else { return };
+        if let Some(added) = Self::attempt(ui, self.store.add_template_to_project(template.into(), project)) {
+            self.page = 2;
+            let names: Vec<String> = added.iter().map(|m| m.name.clone()).collect();
+            Self::toast(ui, format!("Added {}", names.join(", ")));
+        }
     }
 
     fn module_item(&self, module: &Module, tasks: &[TaskItem]) -> ModuleItem {
@@ -1082,6 +1149,9 @@ impl State {
                 if let Some(target) = target {
                     Self::attempt(ui, self.store.delete_lane(id, target));
                 }
+            }
+            Pending::Template(id) => {
+                Self::attempt(ui, self.store.delete_template(id));
             }
             Pending::Project(id) => {
                 if Self::attempt(ui, self.store.delete_project(id)).is_some() {
