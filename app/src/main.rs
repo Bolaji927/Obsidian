@@ -1,6 +1,7 @@
 //! OpenBoard for Linux: a native Slint window over the OpenBoard core, the same Rust library and
 //! SQLite file the Mac app and the `openboard` agent command use.
 
+mod backend;
 mod backup;
 mod dates;
 mod icons;
@@ -95,7 +96,22 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ui = MainWindow::new()?;
     let _ = slint::set_xdg_app_id(APP_ID);
-    let mut initial = State::new(store, path, Settings::load());
+    let settings = Settings::load();
+    // Work on the server when one is set in Settings › Sync; if it can't be reached, on the copy of
+    // its data kept from last time, until it can.
+    let mut sync_error = None;
+    let backend = if settings.server_url.is_empty() {
+        backend::Store::Local(store.clone())
+    } else {
+        match backend::Remote::connect(&settings.server_url, &settings.server_token, true) {
+            Ok(remote) => backend::Store::Remote(Box::new(remote)),
+            Err(error) => {
+                sync_error = Some(error);
+                backend::Store::Local(store.clone())
+            }
+        }
+    };
+    let mut initial = State::new(std::sync::Arc::new(backend), store, path, settings);
     // Open where the last session left off.
     let last = initial.settings.last_project_id.clone();
     initial.projects = initial.store.projects(false).unwrap_or_default();
@@ -105,6 +121,10 @@ fn main() -> Result<(), slint::PlatformError> {
     backup::run_if_due(&mut initial);
     initial.fill_static(&ui);
     initial.reload(&ui);
+    initial.fill_sync(&ui);
+    if let Some(error) = sync_error {
+        State::toast(&ui, format!("Working on this computer's data: {error}"));
+    }
     let state = Rc::new(RefCell::new(initial));
 
     wire(&ui, &state);
@@ -116,9 +136,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         poll.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(900), move || {
             let Some(ui) = weak.upgrade() else { return };
-            let Ok(mut state) = state.try_borrow_mut() else { return };
-            if state.store.data_version().unwrap_or_default() != state.data_version {
+            let Ok(mut state) = state.try_borrow_mut() else {
+                return;
+            };
+            if state.store.changed_since(state.data_version) {
                 state.reload(&ui);
+            }
+            let offline = !state.store.online();
+            if ui.global::<App>().get_offline() != offline {
+                ui.global::<App>().set_offline(offline);
+                state.fill_sync(&ui);
+                if !offline && ui.global::<App>().get_toast().starts_with("Offline") {
+                    ui.global::<App>().set_toast("".into());
+                }
             }
         });
     }
@@ -377,7 +407,9 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     {
         let state = state.clone();
         api.on_suggest_key(move |name| {
-            let Ok(state) = state.try_borrow() else { return SharedString::new() };
+            let Ok(state) = state.try_borrow() else {
+                return SharedString::new();
+            };
             state.store.suggest_project_key(name.to_string()).unwrap_or_default().into()
         });
     }
@@ -506,11 +538,7 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
                     "settings" => app.set_settings_open(true),
                     "export" => state::export_file(s, &ui, false),
                     "import" => state::import_file(s, &ui, false),
-                    "archive" => {
-                        if s.destination.is_some() {
-                            s.page = 4;
-                        }
-                    }
+                    "archive" if s.destination.is_some() => s.page = 4,
                     _ => {}
                 },
             }
@@ -547,6 +575,15 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             s.settings.save();
         }
     });
+    on!(on_sync_connect, |s, ui, url: SharedString, token: SharedString| {
+        s.sync_connect(&ui, &url, &token);
+    });
+    on!(on_sync_disconnect, |s, ui| {
+        s.sync_disconnect(&ui);
+    });
+    on!(on_sync_upload, |s, ui| {
+        s.sync_upload(&ui);
+    });
     on!(on_confirm, |s, ui| {
         s.confirm(&ui);
     });
@@ -567,7 +604,9 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         let timer = Box::leak(Box::new(slint::Timer::default()));
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(2), move || {
             let Some(ui) = weak.upgrade() else { return };
-            let Ok(mut state) = state.try_borrow_mut() else { return };
+            let Ok(mut state) = state.try_borrow_mut() else {
+                return;
+            };
             let visible = ui.global::<App>().get_sidebar_visible();
             if state.settings.sidebar_visible != visible {
                 state.settings.sidebar_visible = visible;

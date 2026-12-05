@@ -642,7 +642,7 @@ export component SettingsSheet inherits Rectangle {
         close => { App.settings-open = false; }
 
         Segmented {
-            options: ["Appearance", "Board", "Data"];
+            options: ["Appearance", "Board", "Data", "Sync"];
             selected: root.tab;
             changed-to(i) => { root.tab = i; }
         }
@@ -828,7 +828,102 @@ export component SettingsSheet inherits Rectangle {
                     }
 
                     Text {
-                        text: "OpenBoard for Linux " + App.version + ". The openboard command and its MCP server use the same data file.";
+                        text: "OpenBoard for Linux " + App.version + (App.sync-connected
+                            ? ". The app is working on the server's data (Settings › Sync); backups and exports are of that data."
+                            : ". The openboard command and its MCP server use the same data file.");
+                        color: Theme.text-3;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.tab == 3: VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "Work on the same data as the web app and your other computers: connect to an OpenBoard server, such as the one on your TrueNAS. Every change shows everywhere within a second.";
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Server address";
+                            color: Theme.text;
+                            font-size: 13px;
+                        }
+
+                        url-field := InlineField {
+                            text: App.sync-url;
+                            placeholder: "https://openboard.your-tailnet.ts.net";
+                            accepted => { token-field.start-editing(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Access token";
+                            color: Theme.text;
+                            font-size: 13px;
+                        }
+
+                        token-field := InlineField {
+                            input-type: InputType.password;
+                            placeholder: App.sync-has-token ? "Saved (leave empty to keep it)" : "The OPENBOARD_TOKEN the installer printed";
+                            accepted => { Api.sync-connect(url-field.text, token-field.text); token-field.text = ""; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Button {
+                            text: App.sync-connected ? "Reconnect" : "Connect";
+                            prominent: true;
+                            clicked => { Api.sync-connect(url-field.text, token-field.text); token-field.text = ""; }
+                        }
+
+                        if App.sync-connected: Button {
+                            text: "Disconnect";
+                            clicked => { Api.sync-disconnect(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: 4px;
+                            border-radius: 4px;
+                            background: !App.sync-connected ? Theme.text-3 : App.offline ? Colors.token("orange") : Colors.token("green");
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: App.sync-status;
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if App.sync-connected: SettingRow {
+                        label: "Copy this computer's data to the server";
+                        detail: "Once, to move in: your local projects are merged into the server's. Items already there are updated, nothing is removed.";
+                        Button {
+                            text: "Copy";
+                            has-icon: true;
+                            icon: Icons.upload;
+                            clicked => { Api.sync-upload(); }
+                        }
+                    }
+
+                    Text {
+                        text: App.sync-connected
+                            ? "Disconnect to go back to the data file on this computer; it is kept as it was. The address and token are saved in your settings file, readable only by you."
+                            : "The address and token are saved in your settings file, readable only by you. If the server can't be reached later, the app shows the last copy of its data and reconnects by itself.";
                         color: Theme.text-3;
                         font-size: 11px;
                         wrap: word-wrap;

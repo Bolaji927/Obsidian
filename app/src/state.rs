@@ -12,6 +12,7 @@ use openboard_core::{
 };
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
+use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
     App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, ModuleItem, PinItem,
@@ -40,7 +41,10 @@ pub enum Pending {
 }
 
 pub struct State {
-    pub store: Arc<ProjectStore>,
+    /// Where the data lives now: the local file, or the server set in Settings › Sync.
+    pub store: Arc<Store>,
+    /// The local data file, used when no server is set, and the source of "Copy to the server".
+    pub local: Arc<ProjectStore>,
     pub store_path: String,
     pub settings: Settings,
     pub projects: Vec<Project>,
@@ -62,6 +66,10 @@ pub struct State {
     labels: Vec<TaskLabel>,
     modules: Vec<Module>,
     tasks: Vec<TaskItem>,
+}
+
+fn plural(count: u32, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 pub fn hex(color: &str) -> Option<Color> {
@@ -186,9 +194,10 @@ fn describe(error: impl std::fmt::Display) -> String {
 }
 
 impl State {
-    pub fn new(store: Arc<ProjectStore>, store_path: String, settings: Settings) -> State {
+    pub fn new(store: Arc<Store>, local: Arc<ProjectStore>, store_path: String, settings: Settings) -> State {
         State {
             store,
+            local,
             store_path,
             settings,
             projects: Vec::new(),
@@ -374,7 +383,7 @@ impl State {
         }
         self.fill_panel(ui);
         self.apply_theme(ui);
-        self.data_version = self.store.data_version().unwrap_or_default();
+        self.data_version = self.store.seen_version();
     }
 
     fn load_project(&mut self) {
@@ -764,6 +773,98 @@ impl State {
         }
     }
 
+    // MARK: Sync
+
+    /// The Sync tab and the Data file row: which data the window shows, and how the link is.
+    pub fn fill_sync(&self, ui: &MainWindow) {
+        let app = ui.global::<App>();
+        let remote = match &*self.store {
+            Store::Remote(remote) => Some(remote.url.clone()),
+            Store::Local(_) => None,
+        };
+        app.set_sync_connected(remote.is_some());
+        app.set_offline(!self.store.online());
+        app.set_sync_url(self.settings.server_url.as_str().into());
+        app.set_sync_has_token(!self.settings.server_token.is_empty());
+        let status = match &remote {
+            Some(url) if self.store.online() => {
+                format!("Connected to {url}. Changes show everywhere within a second.")
+            }
+            Some(url) => {
+                format!("Offline: showing the last copy from {url}. It reconnects by itself.")
+            }
+            None => "Not connected. The app works on the data file on this computer.".to_string(),
+        };
+        app.set_sync_status(status.into());
+        app.set_data_path(remote.unwrap_or_else(|| self.store_path.clone()).into());
+    }
+
+    /// Moves the window onto other data: back to the last project, if that one is there.
+    fn switch_store(&mut self, ui: &MainWindow, store: Store) {
+        self.store = Arc::new(store);
+        self.destination = None;
+        self.space = None;
+        self.selected_task = None;
+        self.clear_filters();
+        self.projects = self.store.projects(false).unwrap_or_default();
+        let last = self.settings.last_project_id.clone();
+        if let Some(index) = self.projects.iter().position(|p| p.id == last) {
+            self.go_project(index as i32);
+        } else if !self.projects.is_empty() {
+            self.go_project(0);
+        }
+        self.fill_sync(ui);
+    }
+
+    pub fn sync_connect(&mut self, ui: &MainWindow, url: &str, token: &str) {
+        // An empty token field keeps the saved one, so reconnecting doesn't mean typing it again.
+        let token = if token.trim().is_empty() { self.settings.server_token.clone() } else { token.trim().to_string() };
+        match crate::backend::Remote::connect_typed(url, &token) {
+            Ok(remote) => {
+                self.settings.server_url = remote.url.clone();
+                self.settings.server_token = token;
+                self.settings.save();
+                Self::toast(ui, format!("Connected to {}.", remote.url));
+                self.switch_store(ui, Store::Remote(Box::new(remote)));
+            }
+            Err(error) => {
+                Self::toast(ui, error);
+                self.fill_sync(ui);
+            }
+        }
+    }
+
+    pub fn sync_disconnect(&mut self, ui: &MainWindow) {
+        self.settings.server_url.clear();
+        self.settings.server_token.clear();
+        self.settings.save();
+        self.switch_store(ui, Store::Local(self.local.clone()));
+        Self::toast(ui, "Disconnected. Back on this computer's data file.");
+    }
+
+    /// Copies everything in the local data file to the server, merged: items with the same id are
+    /// overwritten, so doing it twice is harmless.
+    pub fn sync_upload(&mut self, ui: &MainWindow) {
+        if !self.store.is_remote() {
+            Self::toast(ui, "Connect to a server first.");
+            return;
+        }
+        let Some(json) = Self::attempt(ui, self.local.export_json()) else {
+            return;
+        };
+        if let Some(summary) = Self::attempt(ui, self.store.import_json(json, ImportMode::Merge)) {
+            self.projects = self.store.projects(false).unwrap_or_default();
+            Self::toast(
+                ui,
+                format!(
+                    "Copied {} and {} to the server.",
+                    plural(summary.projects, "project", "projects"),
+                    plural(summary.tasks, "work item", "work items")
+                ),
+            );
+        }
+    }
+
     pub fn go_home(&mut self) {
         self.destination = None;
         self.selected_task = None;
@@ -802,15 +903,21 @@ impl State {
     }
 
     pub fn edit_task(&self, ui: &MainWindow, id: &str, change: impl FnOnce(&mut TaskItem)) {
-        let Some(mut task) = self.find_task(id) else { return };
+        let Some(mut task) = self.find_task(id) else {
+            return;
+        };
         change(&mut task);
         Self::attempt(ui, self.store.update_task(task));
     }
 
     pub fn lane_step(&self, ui: &MainWindow, id: &str, step: i32) {
-        let Some(task) = self.find_task(id) else { return };
+        let Some(task) = self.find_task(id) else {
+            return;
+        };
         let lanes = self.store.lanes(task.project_id.clone()).unwrap_or_default();
-        let Some(index) = lanes.iter().position(|l| l.id == task.lane_id) else { return };
+        let Some(index) = lanes.iter().position(|l| l.id == task.lane_id) else {
+            return;
+        };
         let next = index as i32 + step;
         if next >= 0 && (next as usize) < lanes.len() {
             Self::attempt(ui, self.store.move_task(id.into(), lanes[next as usize].id.clone(), 0));
@@ -818,13 +925,17 @@ impl State {
     }
 
     pub fn mark_done(&self, ui: &MainWindow, id: &str) {
-        let Some(task) = self.find_task(id) else { return };
+        let Some(task) = self.find_task(id) else {
+            return;
+        };
         let status = if task.status == TaskStatus::Done { TaskStatus::Todo } else { TaskStatus::Done };
         Self::attempt(ui, self.store.set_task_status(id.into(), status));
     }
 
     pub fn drop_task(&self, ui: &MainWindow, id: &str, lane_id: &str, slot: i32) {
-        let Some(task) = self.find_task(id) else { return };
+        let Some(task) = self.find_task(id) else {
+            return;
+        };
         if lane_id.is_empty() || slot < 0 {
             return;
         }
@@ -874,7 +985,9 @@ impl State {
     }
 
     pub fn create_full(&mut self, ui: &MainWindow, lane: &str, title: &str, notes: &str, kind: i32, priority: i32) {
-        let Some(mut task) = self.create_task(ui, lane, title) else { return };
+        let Some(mut task) = self.create_task(ui, lane, title) else {
+            return;
+        };
         if !notes.is_empty() || kind != 0 || priority != 0 {
             task.notes = notes.into();
             task.kind = kind_from(kind);
@@ -893,7 +1006,9 @@ impl State {
     }
 
     pub fn toggle_label(&self, ui: &MainWindow, id: &str, label: &str) {
-        let Some(task) = self.find_task(id) else { return };
+        let Some(task) = self.find_task(id) else {
+            return;
+        };
         let mut ids = task.label_ids.clone();
         if let Some(position) = ids.iter().position(|l| l == label) {
             ids.remove(position);
@@ -934,7 +1049,9 @@ impl State {
 
     pub fn confirm(&mut self, ui: &MainWindow) {
         ui.global::<App>().set_confirm_text("".into());
-        let Some(pending) = self.pending.take() else { return };
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
         match pending {
             Pending::Task(id) => {
                 if Self::attempt(ui, self.store.delete_task(id.clone())).is_some()
@@ -997,7 +1114,9 @@ impl State {
     }
 
     pub fn edit_project(&self, ui: &MainWindow, change: impl FnOnce(&mut Project)) {
-        let Some(mut project) = self.destination.as_ref().and_then(|id| self.project(id)).cloned() else { return };
+        let Some(mut project) = self.destination.as_ref().and_then(|id| self.project(id)).cloned() else {
+            return;
+        };
         change(&mut project);
         Self::attempt(ui, self.store.update_project(project));
     }
@@ -1036,7 +1155,9 @@ impl State {
     }
 
     pub fn move_project(&mut self, ui: &MainWindow, step: i32) {
-        let Some(id) = self.destination.clone() else { return };
+        let Some(id) = self.destination.clone() else {
+            return;
+        };
         let index = self.project_index(Some(&id));
         let target = index + step;
         if target >= 0 && (target as usize) < self.projects.len() {
@@ -1157,7 +1278,9 @@ impl State {
     }
 
     pub fn open_task(&mut self, id: &str) {
-        let Some(task) = self.find_task(id) else { return };
+        let Some(task) = self.find_task(id) else {
+            return;
+        };
         if self.destination.as_ref() != Some(&task.project_id) {
             self.destination = Some(task.project_id.clone());
             self.space = Some(task.project_id.clone());
@@ -1207,7 +1330,9 @@ pub fn import_file(state: &mut State, ui: &MainWindow, replace: bool) {
     else {
         return;
     };
-    let Some(json) = State::attempt(ui, std::fs::read_to_string(&path)) else { return };
+    let Some(json) = State::attempt(ui, std::fs::read_to_string(&path)) else {
+        return;
+    };
     if replace && !crate::backup::back_up(state) {
         State::toast(ui, "Couldn't make a backup first, so nothing was replaced.");
         return;
@@ -1221,12 +1346,16 @@ pub fn import_file(state: &mut State, ui: &MainWindow, replace: bool) {
 /// Export everything, or the open project, to a JSON file the user picks.
 pub fn export_file(state: &State, ui: &MainWindow, project_only: bool) {
     let (json, name) = if project_only {
-        let Some(project) = state.destination.as_ref().and_then(|id| state.project(id)) else { return };
+        let Some(project) = state.destination.as_ref().and_then(|id| state.project(id)) else {
+            return;
+        };
         (state.store.export_project_json(project.id.clone()), format!("{}.json", project.name))
     } else {
         (state.store.export_json(), format!("OpenBoard {}.json", dates::backup_stamp()))
     };
-    let Some(json) = State::attempt(ui, json) else { return };
+    let Some(json) = State::attempt(ui, json) else {
+        return;
+    };
     let Some(path) = rfd::FileDialog::new()
         .add_filter("JSON", &["json"])
         .set_file_name(&name)

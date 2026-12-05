@@ -542,6 +542,7 @@ export component InlineField inherits Rectangle {
     in property <string> placeholder;
     in property <length> font-size: 13px;
     in property <int> font-weight: 400;
+    in property <InputType> input-type: InputType.text;
     callback accepted(string);
     callback cancelled();
     public function start-editing() {
@@ -567,6 +568,7 @@ export component InlineField inherits Rectangle {
         x: 6px;
         width: parent.width - 12px;
         text <=> root.text;
+        input-type: root.input-type;
         font-size: root.font-size;
         font-weight: root.font-weight;
         color: Theme.text;

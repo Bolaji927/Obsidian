@@ -221,6 +221,12 @@ export global App {
     in-out property <string> confirm-action;
     in-out property <string> toast;
     in-out property <string> data-path;
+    // Sync with an OpenBoard server (Settings › Sync).
+    in-out property <bool> sync-connected;
+    in-out property <bool> sync-has-token;
+    in-out property <string> sync-url;
+    in-out property <string> sync-status;
+    in-out property <bool> offline;
     in-out property <string> last-backup;
     in-out property <string> version;
     in-out property <[IconChoice]> icon-choices;
@@ -310,6 +316,9 @@ export global Api {
     callback import-data(bool);
     callback back-up-now();
     callback open-data-folder();
+    callback sync-connect(string, string);
+    callback sync-disconnect();
+    callback sync-upload();
     callback setting-changed(string, string);
     callback confirm();
     callback dismiss-toast();

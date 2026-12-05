@@ -29,6 +29,10 @@ pub struct Settings {
     pub last_project_id: String,
     pub folded_sidebar_sections: Vec<String>,
     pub sidebar_visible: bool,
+    /// The OpenBoard server to work on (Settings › Sync); empty means the local data file.
+    pub server_url: String,
+    /// Its access token. The settings file is readable by you only.
+    pub server_token: String,
 }
 
 impl Default for Settings {
@@ -53,6 +57,8 @@ impl Default for Settings {
             last_project_id: String::new(),
             folded_sidebar_sections: Vec::new(),
             sidebar_visible: true,
+            server_url: String::new(),
+            server_token: String::new(),
         }
     }
 }
@@ -82,6 +88,12 @@ impl Settings {
             // Write then rename, so a crash never leaves half a file.
             let temporary = path.with_extension("json.tmp");
             if std::fs::write(&temporary, text).is_ok() {
+                // It can hold the server's access token: readable by you only.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
+                }
                 let _ = std::fs::rename(&temporary, &path);
             }
         }

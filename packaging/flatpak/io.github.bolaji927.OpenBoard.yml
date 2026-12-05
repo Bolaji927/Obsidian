@@ -21,6 +21,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
+  # Only to sync with your own OpenBoard server (Settings › Sync); nothing goes online otherwise.
+  - --share=network
   # Only for the optional GPU renderer (SLINT_BACKEND=winit-femtovg); the default draws on the CPU.
   - --device=dri
   # The data folder outside the sandbox, so the app and an `openboard` command installed on the

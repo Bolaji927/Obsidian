@@ -8,7 +8,8 @@ app is a SwiftUI interface over a Rust core. This port keeps that Rust core as i
 interface with a native Rust one built with [Slint](https://slint.dev). No web views, no Electron.
 
 No accounts, no cloud. Your data stays in one SQLite file. You can export it as JSON at any time, and it
-opens in the Mac app too.
+opens in the Mac app too. If you want the same data on your phone and other computers, run your own
+OpenBoard server (on a NAS, for example) and point the app at it in Settings › Sync.
 
 | | Linux (this port) | Mac app |
 | --- | --- | --- |
@@ -92,8 +93,24 @@ so the server is reachable only on your tailnet, at `https://openboard.<tailnet>
 The web app is plain HTML, CSS and JavaScript in `server/web/` (no build step); its colors and sizes are
 the variables at the top of `app.css`, matching `app/ui/theme.slint`. The API is `GET /api/state`,
 `POST /api/call` with `{"op": …}`, `GET /api/events` (server-sent events) and `GET /api/export`; see
-`server/src/api.rs`. The desktop app still works on its own local file; syncing it with the server is
-next.
+`server/src/api.rs`.
+
+### Syncing the desktop app
+
+In **Settings › Sync**, enter the server's address (`https://openboard.<tailnet>.ts.net`, or
+`192.168.1.20:7420` on your network) and its access token, then **Connect**. The app then works on the
+server's data: changes made on your phone, in the web app, on another computer, or by an agent show in
+the window within a second, and yours show there. **Copy** (in the same tab) merges this computer's
+local projects into the server once, to move in.
+
+If the server can't be reached, the app opens with the last copy of its data (kept in
+`~/.cache/OpenBoard/server-copy.json`) and shows **Offline**; changes need the server, and it reconnects
+by itself. **Disconnect** goes back to the local data file, which is left as it was. The address and
+token are kept in the settings file, readable by you only. Backups and exports, while connected, are of
+the server's data.
+
+The `openboard` command on your computer still works on the local file; agents that should see the
+server's data run it on the server (see [packaging/truenas](packaging/truenas/README.md)).
 
 Moving from the Mac? Export from the Mac app (File › Export), then
 `openboard-app --import OpenBoard.json`, or use Import in Settings › Data.
@@ -117,7 +134,7 @@ Moving from the Mac? Export from the Mac app (File › Export), then
 - **Your data**: export everything (Ctrl Shift E) or one project (Ctrl Alt E) as JSON, import merged
   or replacing (Ctrl Shift I), and a daily JSON backup (the last 14 are kept).
 - **Settings** (Ctrl ,): light, dark, or system; accent color; card density and what cards show;
-  page frame; glass or solid cards.
+  page frame; glass or solid cards; **Sync** with your own OpenBoard server.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list, add,
   edit, move, and archive work items. The app shows each change within a second. See
   [AGENTS.md](AGENTS.md).
@@ -134,7 +151,8 @@ claude mcp add openboard -- openboard mcp       # or any MCP client
 
 ```text
 Slint UI (app/ui/*.slint)        what you see: theme, sidebar, board, panel, sheets
-   |  app/src: state.rs turns store data into UI models and runs every action
+   |  app/src: state.rs turns store data into UI models and runs every action;
+   |           backend.rs is the local file or an OpenBoard server, behind the same calls
 Rust core (core/)                models, rules, SQLite, search, export/import, the agent command
    |  server/: the core over HTTP, with live updates and the web app (server/web) built in
 ```

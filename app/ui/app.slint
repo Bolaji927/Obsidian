@@ -288,6 +288,39 @@ export component MainWindow inherits Window {
         drop-shadow-offset-y: 8px;
     }
 
+    // While the server is out of reach: the window shows the last copy, and changes wait.
+    if App.sync-connected && App.offline: Rectangle {
+        x: parent.width - self.width - 16px;
+        y: parent.height - self.height - 16px;
+        height: 26px;
+        width: offline-label.preferred-width + 30px;
+        border-radius: 13px;
+        background: Colors.token("orange");
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000030;
+        offline-label := Text {
+            x: 18px;
+            text: "Offline";
+            color: white;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            x: 8px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: white;
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { App.settings-open = true; }
+        }
+    }
+
     if App.search-open: SearchPalette { }
     if App.new-task-open: NewTaskSheet { }
     if App.new-project-open: NewProjectSheet { }

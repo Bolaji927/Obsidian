@@ -74,10 +74,13 @@ Once it starts, `openboard` shows up in your Tailscale machines list.
 Your appearance settings (light or dark, accent, card style) are kept per device, while your work items
 live on the server.
 
+- **Linux desktop app**: Settings › Sync, enter `https://openboard.<your-tailnet>.ts.net` and the access
+  token, and Connect. **Copy** in the same tab moves the desktop's existing projects to the server.
+
 ## Moving your data in
 
-Export from the desktop app (Settings › Data › Export, or the Mac app's File › Export), then in the web
-app open **Settings › Data › Import** and pick **Merge**. Or copy an existing `OpenBoard.sqlite` into
+From the Linux desktop app: connect it (above) and click **Copy** in Settings › Sync. From the Mac app:
+File › Export, then in the web app open **Settings › Data › Import** and pick **Merge**. Or copy an existing `OpenBoard.sqlite` into
 the `data` dataset while the app is stopped.
 
 ## Agents and the command line

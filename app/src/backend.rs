@@ -1,0 +1,639 @@
+//! Where the app's data lives: the local SQLite file (the core's `ProjectStore`), or an OpenBoard
+//! server (`openboard-server`, such as the one on a TrueNAS box), shared with the web app and other
+//! computers.
+//!
+//! Both answer the same calls with the same types, so the rest of the app doesn't know which one it
+//! has. For a server, reads come from a copy of the server's state that is fetched again whenever the
+//! server announces a change (server-sent events), and writes go to the server one action at a time.
+//! The last copy is kept on disk, so the app opens with your work items even when the server can't
+//! be reached; changes need the server.
+
+use std::io::BufRead;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use openboard_core::{
+    CoreError, ImportMode, ImportSummary, Lane, Module, NewProject, Pin, PinKind, Project, ProjectStore, SearchResults,
+    TaskChange, TaskItem, TaskLabel, TaskStatus,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+pub enum Store {
+    Local(Arc<ProjectStore>),
+    Remote(Box<Remote>),
+}
+
+impl Store {
+    pub fn is_remote(&self) -> bool {
+        matches!(self, Store::Remote(_))
+    }
+
+    /// Whether the server answered lately; always true for the local file.
+    pub fn online(&self) -> bool {
+        match self {
+            Store::Local(_) => true,
+            Store::Remote(remote) => remote.online.load(Ordering::Relaxed),
+        }
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Forwards a call to the local store, or runs the server version.
+macro_rules! either {
+    ($self:ident, $local:ident => $l:expr, $remote:ident => $r:expr) => {
+        match $self {
+            Store::Local($local) => $l,
+            Store::Remote($remote) => $r,
+        }
+    };
+}
+
+impl Store {
+    /// The version of the data the app just loaded, for `changed_since`.
+    pub fn seen_version(&self) -> i64 {
+        match self {
+            Store::Local(s) => s.data_version().unwrap_or_default(),
+            Store::Remote(r) => r.copy.lock().unwrap().as_ref().map_or(-1, |c| c.revision),
+        }
+    }
+
+    /// Whether someone else (an agent, the phone, another computer) changed the data since the app
+    /// loaded `seen`, so the window should reload.
+    pub fn changed_since(&self, seen: i64) -> bool {
+        match self {
+            Store::Local(s) => s.data_version().unwrap_or_default() != seen,
+            Store::Remote(r) => {
+                let live = r.live.load(Ordering::SeqCst);
+                r.online.load(Ordering::Relaxed) && ((live >= 0 && live != seen) || r.stale.load(Ordering::SeqCst))
+            }
+        }
+    }
+
+    // ---------- Reading ----------
+
+    pub fn projects(&self, include_archived: bool) -> Result<Vec<Project>, CoreError> {
+        either!(self, s => s.projects(include_archived), r => r.read(|d| {
+            let mut list: Vec<Project> = d.projects.iter().filter(|p| include_archived || !p.archived).cloned().collect();
+            list.sort_by_key(|p| p.sort_order);
+            list
+        }))
+    }
+    pub fn lanes(&self, project_id: String) -> Result<Vec<Lane>, CoreError> {
+        either!(self, s => s.lanes(project_id), r => r.read(|d| sorted(&d.lanes, |l| l.project_id == project_id, |l| l.sort_order)))
+    }
+    pub fn labels(&self, project_id: String) -> Result<Vec<TaskLabel>, CoreError> {
+        either!(self, s => s.labels(project_id), r => r.read(|d| sorted(&d.labels, |l| l.project_id == project_id, |l| l.sort_order)))
+    }
+    pub fn modules(&self, project_id: String) -> Result<Vec<Module>, CoreError> {
+        either!(self, s => s.modules(project_id), r => r.read(|d| sorted(&d.modules, |m| m.project_id == project_id, |m| m.sort_order)))
+    }
+    pub fn tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        either!(self, s => s.tasks(project_id), r => r.read(|d| sorted(&d.tasks, |t| t.project_id == project_id, |t| t.sort_order)))
+    }
+    pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
+        either!(self, s => s.pins(project_id), r => r.read(|d| sorted(&d.pins, |p| p.project_id == project_id, |p| p.sort_order)))
+    }
+    pub fn archived_tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        either!(self, s => s.archived_tasks(project_id), r => r.ask("archived_tasks", json!({ "project_id": project_id })))
+    }
+    pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
+        either!(self, s => s.task_history(task_id), r => r.ask("history", json!({ "id": task_id })))
+    }
+    pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
+        either!(self, s => s.search(query, limit), r => {
+            #[derive(Deserialize)]
+            struct Found {
+                projects: Vec<Project>,
+                tasks: Vec<TaskItem>,
+                modules: Vec<Module>,
+            }
+            let found: Found = r.ask("search", json!({ "query": query, "limit": limit }))?;
+            Ok(SearchResults { projects: found.projects, tasks: found.tasks, modules: found.modules })
+        })
+    }
+    pub fn suggest_project_key(&self, name: String) -> Result<String, CoreError> {
+        either!(self, s => s.suggest_project_key(name), r => r.ask("suggest_key", json!({ "name": name })))
+    }
+    pub fn export_json(&self) -> Result<String, CoreError> {
+        either!(self, s => s.export_json(), r => r.get_text("/api/export"))
+    }
+    pub fn export_project_json(&self, project_id: String) -> Result<String, CoreError> {
+        either!(self, s => s.export_project_json(project_id), r => r.get_text(&format!("/api/export?project={project_id}")))
+    }
+
+    // ---------- Projects ----------
+
+    pub fn create_project_from(&self, draft: NewProject) -> Result<Project, CoreError> {
+        either!(self, s => s.create_project_from(draft), r => r.act("create_project", json!({
+            "name": draft.name, "key": draft.key, "icon": draft.icon, "color": draft.color,
+            "theme_colors": draft.theme_colors, "theme_mode": draft.theme_mode,
+            "theme_intensity": draft.theme_intensity, "theme_grain": draft.theme_grain,
+        })))
+    }
+    pub fn rename_project(&self, id: String, name: String) -> Result<Project, CoreError> {
+        either!(self, s => s.rename_project(id, name), r => r.act("update_project", json!({ "id": id, "name": name })))
+    }
+    pub fn update_project(&self, project: Project) -> Result<Project, CoreError> {
+        either!(self, s => s.update_project(project), r => {
+            // Only what changed, so a theme edit here doesn't undo a rename made on the phone.
+            let saved = r.read(|d| d.projects.iter().find(|p| p.id == project.id).cloned())?;
+            let changes = diff(&saved, &project, &["name", "notes", "key", "icon", "color", "theme_colors", "theme_mode", "theme_intensity", "theme_grain"]);
+            r.act("update_project", with_id(&project.id, changes))
+        })
+    }
+    pub fn move_project(&self, id: String, index: u32) -> Result<Vec<Project>, CoreError> {
+        either!(self, s => s.move_project(id, index), r => r.act("move_project", json!({ "id": id, "index": index })))
+    }
+    pub fn set_project_archived(&self, id: String, archived: bool) -> Result<Project, CoreError> {
+        either!(self, s => s.set_project_archived(id, archived), r => r.act("set_project_archived", json!({ "id": id, "archived": archived })))
+    }
+    pub fn delete_project(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_project(id), r => r.act_unit("delete_project", json!({ "id": id })))
+    }
+
+    // ---------- Lanes ----------
+
+    pub fn create_lane(&self, project_id: String, name: String, status: TaskStatus) -> Result<Lane, CoreError> {
+        either!(self, s => s.create_lane(project_id, name, status), r => r.act("create_lane", json!({ "project_id": project_id, "name": name, "status": status })))
+    }
+    pub fn rename_lane(&self, id: String, name: String) -> Result<Lane, CoreError> {
+        either!(self, s => s.rename_lane(id, name), r => r.act("rename_lane", json!({ "id": id, "name": name })))
+    }
+    pub fn delete_lane(&self, id: String, move_tasks_to: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_lane(id, move_tasks_to), r => r.act_unit("delete_lane", json!({ "id": id, "move_to": move_tasks_to })))
+    }
+
+    // ---------- Labels and modules ----------
+
+    pub fn create_label(&self, project_id: String, name: String, color: String) -> Result<TaskLabel, CoreError> {
+        either!(self, s => s.create_label(project_id, name, color), r => r.act("create_label", json!({ "project_id": project_id, "name": name, "color": color })))
+    }
+    pub fn update_label(&self, label: TaskLabel) -> Result<TaskLabel, CoreError> {
+        either!(self, s => s.update_label(label), r => r.act("update_label", json!({ "id": label.id, "name": label.name, "color": label.color })))
+    }
+    pub fn delete_label(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_label(id), r => r.act_unit("delete_label", json!({ "id": id })))
+    }
+    pub fn create_module(&self, project_id: String, name: String, description: String) -> Result<Module, CoreError> {
+        either!(self, s => s.create_module(project_id, name, description), r => r.act("create_module", json!({ "project_id": project_id, "name": name, "description": description })))
+    }
+    pub fn update_module(&self, module: Module) -> Result<Module, CoreError> {
+        either!(self, s => s.update_module(module), r => r.act("update_module", json!({ "id": module.id, "name": module.name, "description": module.description })))
+    }
+    pub fn delete_module(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_module(id), r => r.act_unit("delete_module", json!({ "id": id })))
+    }
+
+    // ---------- Tasks ----------
+
+    pub fn create_task(&self, lane_id: String, title: String, at_top: bool) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.create_task(lane_id, title, at_top), r => r.act("create_task", json!({ "lane_id": lane_id, "title": title, "at_top": at_top })))
+    }
+    pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.update_task(task), r => {
+            // Only the fields that changed, as the web app sends them.
+            let saved = r.read(|d| d.tasks.iter().find(|t| t.id == task.id).cloned())?;
+            let changes = diff(&saved, &task, &["title", "notes", "kind", "priority", "due_date", "module_id"]);
+            if changes.is_empty() {
+                return Ok(task);
+            }
+            r.act("update_task", with_id(&task.id, changes))
+        })
+    }
+    pub fn set_task_labels(&self, task_id: String, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.set_task_labels(task_id, label_ids), r => r.act("set_task_labels", json!({ "id": task_id, "label_ids": label_ids })))
+    }
+    pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.move_task(id, lane_id, index), r => r.act("move_task", json!({ "id": id, "lane_id": lane_id, "index": index })))
+    }
+    pub fn set_task_status(&self, id: String, status: TaskStatus) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.set_task_status(id, status), r => r.act("set_task_status", json!({ "id": id, "status": status })))
+    }
+    pub fn archive_task(&self, id: String) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.archive_task(id), r => r.act("archive_task", json!({ "id": id })))
+    }
+    pub fn restore_task(&self, id: String) -> Result<TaskItem, CoreError> {
+        either!(self, s => s.restore_task(id), r => r.act("restore_task", json!({ "id": id })))
+    }
+    pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_task(id), r => r.act_unit("delete_task", json!({ "id": id })))
+    }
+
+    // ---------- Pins and data ----------
+
+    pub fn pin_item(&self, kind: PinKind, item_id: String) -> Result<Pin, CoreError> {
+        either!(self, s => s.pin_item(kind, item_id), r => r.act("pin", json!({ "kind": kind, "item_id": item_id })))
+    }
+    pub fn unpin_item(&self, kind: PinKind, item_id: String) -> Result<(), CoreError> {
+        either!(self, s => s.unpin_item(kind, item_id), r => r.act_unit("unpin", json!({ "kind": kind, "item_id": item_id })))
+    }
+    pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
+        either!(self, s => s.import_json(json, mode), r => {
+            #[derive(Deserialize)]
+            struct Summary {
+                projects: u32,
+                tasks: u32,
+            }
+            let summary: Summary = r.act("import", json!({ "json": json, "replace": mode == ImportMode::Replace }))?;
+            Ok(ImportSummary { projects: summary.projects, tasks: summary.tasks })
+        })
+    }
+}
+
+fn sorted<T: Clone>(items: &[T], keep: impl Fn(&T) -> bool, order: impl Fn(&T) -> i64) -> Vec<T> {
+    let mut list: Vec<T> = items.iter().filter(|item| keep(item)).cloned().collect();
+    list.sort_by_key(|item| order(item));
+    list
+}
+
+/// The named fields of `edited` that differ from `saved` (all of them when there is no saved copy).
+fn diff<T: Serialize>(saved: &Option<T>, edited: &T, fields: &[&str]) -> Map<String, Value> {
+    let before = saved.as_ref().and_then(|s| serde_json::to_value(s).ok()).unwrap_or(Value::Null);
+    let after = serde_json::to_value(edited).unwrap_or(Value::Null);
+    fields
+        .iter()
+        .filter(|field| before.get(**field) != after.get(**field))
+        .map(|field| (field.to_string(), after.get(*field).cloned().unwrap_or(Value::Null)))
+        .collect()
+}
+
+fn with_id(id: &str, mut changes: Map<String, Value>) -> Value {
+    changes.insert("id".into(), Value::String(id.into()));
+    Value::Object(changes)
+}
+
+// ================= Server =================
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Snapshot {
+    projects: Vec<Project>,
+    lanes: Vec<Lane>,
+    labels: Vec<TaskLabel>,
+    modules: Vec<Module>,
+    tasks: Vec<TaskItem>,
+    pins: Vec<Pin>,
+    revision: i64,
+}
+
+pub struct Remote {
+    pub url: String,
+    token: String,
+    agent: ureq::Agent,
+    copy: Mutex<Option<Snapshot>>,
+    /// Our copy is older than the server's data (we just changed something).
+    stale: Arc<AtomicBool>,
+    /// The server's latest revision, from its event stream.
+    live: Arc<AtomicI64>,
+    online: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+fn failure(message: impl Into<String>) -> CoreError {
+    CoreError::InvalidInput { message: message.into() }
+}
+
+/// `openboard.tail1234.ts.net` → `https://openboard.tail1234.ts.net`; no trailing slash.
+pub fn normalize_url(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    if url.is_empty() || url.starts_with("http://") || url.starts_with("https://") {
+        url.to_string()
+    } else {
+        format!("https://{url}")
+    }
+}
+
+fn cache_path() -> PathBuf {
+    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"))
+        .join("OpenBoard/server-copy.json")
+}
+
+impl Remote {
+    /// Connects to a server: checks the address and token, and fetches its state. With
+    /// `allow_offline`, a server that can't be reached still gives a Remote, working from the copy
+    /// kept on disk last time, which catches up as soon as the server answers.
+    pub fn connect(url: &str, token: &str, allow_offline: bool) -> Result<Remote, String> {
+        let url = normalize_url(url);
+        if url.is_empty() {
+            return Err("Enter the server's address.".into());
+        }
+        Self::open(url, token, allow_offline).map_err(|(message, _)| message)
+    }
+
+    /// Like `connect`, for an address typed in Settings › Sync: one typed without http:// or https://
+    /// is tried over HTTPS (Tailscale Serve), then over plain HTTP (a server on the local network,
+    /// such as 192.168.1.20:7420).
+    pub fn connect_typed(typed: &str, token: &str) -> Result<Remote, String> {
+        let typed = typed.trim();
+        let url = normalize_url(typed);
+        if url.is_empty() {
+            return Err("Enter the server's address.".into());
+        }
+        match Self::open(url.clone(), token, false) {
+            Err((message, true)) if !typed.contains("://") => {
+                let plain = format!("http://{}", url.trim_start_matches("https://"));
+                Self::open(plain, token, false)
+                    .map_err(|(other, unreachable)| if unreachable { message } else { other })
+            }
+            result => result.map_err(|(message, _)| message),
+        }
+    }
+
+    /// Connects to exactly this address. The error says whether the server couldn't be reached at all.
+    fn open(url: String, token: &str, allow_offline: bool) -> Result<Remote, (String, bool)> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let remote = Remote {
+            url: url.clone(),
+            token: token.trim().to_string(),
+            agent,
+            copy: Mutex::new(None),
+            stale: Arc::new(AtomicBool::new(true)),
+            live: Arc::new(AtomicI64::new(-1)),
+            online: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        match remote.fetch() {
+            Ok(snapshot) => {
+                remote.live.store(snapshot.revision, Ordering::SeqCst);
+                *remote.copy.lock().unwrap() = Some(snapshot);
+                remote.stale.store(false, Ordering::SeqCst);
+            }
+            Err(error) => {
+                let unreachable = !remote.online.load(Ordering::Relaxed);
+                let saved = std::fs::read_to_string(cache_path())
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<(String, Snapshot)>(&text).ok())
+                    .filter(|(saved_url, _)| *saved_url == url);
+                match saved {
+                    Some((_, snapshot)) if allow_offline && unreachable => {
+                        *remote.copy.lock().unwrap() = Some(snapshot);
+                    }
+                    _ if allow_offline && unreachable => {}
+                    _ => return Err((error.to_string(), unreachable)),
+                }
+            }
+        }
+        remote.listen();
+        Ok(remote)
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String, CoreError> {
+        // While the server is away, fail at once rather than freeze the window on every click. The
+        // event stream notices when it's back.
+        if path != "/api/state" && !self.online.load(Ordering::Relaxed) {
+            return Err(CoreError::Storage {
+                message: "Offline: changes need the server, which can't be reached.".into(),
+            });
+        }
+        let address = format!("{}{}", self.url, path);
+        let auth = format!("Bearer {}", self.token);
+        let result = match body {
+            Some(body) => self.agent.post(&address).header("Authorization", &auth).send_json(body),
+            None if method == "GET" => self.agent.get(&address).header("Authorization", &auth).call(),
+            None => self.agent.post(&address).header("Authorization", &auth).send_empty(),
+        };
+        let mut response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                self.online.store(false, Ordering::Relaxed);
+                eprintln!("openboard: {address}: {error}");
+                return Err(CoreError::Storage { message: format!("Can't reach {}.", self.url) });
+            }
+        };
+        self.online.store(true, Ordering::Relaxed);
+        let status = response.status().as_u16();
+        let text = response.body_mut().with_config().limit(512 * 1024 * 1024).read_to_string().unwrap_or_default();
+        match status {
+            200..=299 => Ok(text),
+            401 => Err(failure("The server wants an access token, or a different one. Set it in Settings › Sync.")),
+            _ => {
+                let message = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_else(|| format!("The server answered {status}."));
+                Err(failure(message))
+            }
+        }
+    }
+
+    fn get_text(&self, path: &str) -> Result<String, CoreError> {
+        self.request("GET", path, None)
+    }
+
+    fn fetch(&self) -> Result<Snapshot, CoreError> {
+        let text = self.get_text("/api/state")?;
+        let snapshot: Snapshot =
+            serde_json::from_str(&text).map_err(|e| failure(format!("The server sent something unexpected: {e}")))?;
+        // Keep a copy on disk, so the app opens with your work items when the server is away.
+        let path = cache_path();
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if let Ok(text) = serde_json::to_string(&(&self.url, &snapshot)) {
+            let temporary = path.with_extension("json.tmp");
+            if std::fs::write(&temporary, text).is_ok() {
+                let _ = std::fs::rename(&temporary, &path);
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// Answers a read from our copy, fetching a fresh one first when the server has moved on.
+    fn read<T>(&self, pick: impl FnOnce(&Snapshot) -> T) -> Result<T, CoreError> {
+        let mut copy = self.copy.lock().unwrap();
+        let live = self.live.load(Ordering::SeqCst);
+        let behind =
+            copy.as_ref().is_none_or(|c| self.stale.load(Ordering::SeqCst) || (live >= 0 && c.revision != live));
+        let reachable = self.online.load(Ordering::Relaxed) || copy.is_none();
+        if behind && reachable {
+            match self.fetch() {
+                Ok(snapshot) => {
+                    // A change can land between the event and the fetch; take the newer revision.
+                    self.live.fetch_max(snapshot.revision, Ordering::SeqCst);
+                    *copy = Some(snapshot);
+                    self.stale.store(false, Ordering::SeqCst);
+                }
+                Err(error) if copy.is_none() => return Err(error),
+                Err(_) => {
+                    // Offline: keep showing what we have, and don't try again until the server is back.
+                    if let Some(c) = copy.as_mut() {
+                        c.revision = live;
+                    }
+                    self.stale.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+        Ok(pick(copy.as_ref().unwrap()))
+    }
+
+    fn call(&self, op: &str, mut args: Value) -> Result<Value, CoreError> {
+        args["op"] = Value::String(op.into());
+        let text = self.request("POST", "/api/call", Some(&args))?;
+        serde_json::from_str(&text).map_err(|e| failure(format!("The server sent something unexpected: {e}")))
+    }
+
+    /// A read the copy can't answer (search, history, archived work items).
+    fn ask<T: DeserializeOwned>(&self, op: &str, args: Value) -> Result<T, CoreError> {
+        serde_json::from_value(self.call(op, args)?)
+            .map_err(|e| failure(format!("The server sent something unexpected: {e}")))
+    }
+
+    /// A change: on success our copy is out of date until it's fetched again.
+    fn act<T: DeserializeOwned>(&self, op: &str, args: Value) -> Result<T, CoreError> {
+        let result = self.call(op, args)?;
+        self.stale.store(true, Ordering::SeqCst);
+        serde_json::from_value(result).map_err(|e| failure(format!("The server sent something unexpected: {e}")))
+    }
+
+    fn act_unit(&self, op: &str, args: Value) -> Result<(), CoreError> {
+        self.call(op, args)?;
+        self.stale.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Follows the server's event stream on its own thread and records each new revision; the app's
+    /// once-a-second check then reloads. Reconnects after a few seconds when the stream drops.
+    fn listen(&self) {
+        let (url, token) = (self.url.clone(), self.token.clone());
+        let (live, online, stop, stale) =
+            (self.live.clone(), self.online.clone(), self.stop.clone(), self.stale.clone());
+        std::thread::Builder::new()
+            .name("openboard-events".into())
+            .spawn(move || {
+                let agent: ureq::Agent = ureq::Agent::config_builder()
+                    .timeout_connect(Some(Duration::from_secs(5)))
+                    // The server sends a keep-alive every 20 s; silence for longer means the link is gone.
+                    .timeout_recv_body(Some(Duration::from_secs(45)))
+                    .http_status_as_error(false)
+                    .build()
+                    .into();
+                while !stop.load(Ordering::Relaxed) {
+                    let response = agent
+                        .get(format!("{url}/api/events"))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .call();
+                    if let Ok(response) = response
+                        && response.status().is_success()
+                    {
+                        online.store(true, Ordering::Relaxed);
+                        // We may have missed changes while away: fetch afresh on the next read.
+                        stale.store(true, Ordering::SeqCst);
+                        let reader = std::io::BufReader::new(response.into_body().into_reader());
+                        for line in reader.lines() {
+                            if stop.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            let Ok(line) = line else { break };
+                            online.store(true, Ordering::Relaxed); // keep-alives count too
+                            if let Some(revision) =
+                                line.strip_prefix("data:").and_then(|v| v.trim().parse::<i64>().ok())
+                            {
+                                live.store(revision, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    online.store(false, Ordering::Relaxed);
+                    for _ in 0..30 {
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            })
+            .ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_get_a_scheme_and_lose_the_trailing_slash() {
+        assert_eq!(normalize_url(" openboard.tail1234.ts.net/ "), "https://openboard.tail1234.ts.net");
+        assert_eq!(normalize_url("http://192.168.1.20:7420/"), "http://192.168.1.20:7420");
+        assert_eq!(normalize_url("  "), "");
+    }
+
+    #[test]
+    fn only_changed_fields_are_sent() {
+        let saved = TaskLabel {
+            id: "l".into(),
+            project_id: "p".into(),
+            name: "Bug".into(),
+            color: "red".into(),
+            sort_order: 0,
+        };
+        let edited = TaskLabel { color: "blue".into(), ..saved.clone() };
+        let changes = diff(&Some(saved), &edited, &["name", "color"]);
+        assert_eq!(Value::Object(changes), json!({ "color": "blue" }));
+        let all = diff(&None, &edited, &["name", "color"]);
+        assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn an_unreachable_server_is_an_error_unless_offline_is_allowed() {
+        // Port 9 (discard) on localhost: nothing listens there.
+        assert!(Remote::connect("http://127.0.0.1:9", "", false).is_err());
+        let remote = Remote::connect("http://127.0.0.1:9", "", true).expect("works from the saved copy");
+        assert!(!Store::Remote(Box::new(remote)).online());
+    }
+
+    /// Against a running server: `OPENBOARD_TEST_SERVER=127.0.0.1:7420 OPENBOARD_TEST_TOKEN=… cargo test
+    /// -p openboard -- --ignored`. It adds a project there.
+    #[test]
+    #[ignore]
+    fn works_with_a_live_server() {
+        let address = std::env::var("OPENBOARD_TEST_SERVER").expect("OPENBOARD_TEST_SERVER");
+        let token = std::env::var("OPENBOARD_TEST_TOKEN").unwrap_or_default();
+        if !token.is_empty() {
+            let error = Remote::connect_typed(&address, "wrong").err().expect("a wrong token is refused");
+            assert!(error.contains("access token"), "{error}");
+        }
+        let store = Store::Remote(Box::new(Remote::connect_typed(&address, &token).expect("connects")));
+        assert!(store.online());
+
+        let draft = NewProject {
+            name: "Sync test".into(),
+            key: String::new(),
+            icon: String::new(),
+            color: "blue".into(),
+            theme_colors: Vec::new(),
+            theme_mode: openboard_core::ThemeMode::Auto,
+            theme_intensity: 50,
+            theme_grain: 0,
+        };
+        let project = store.create_project_from(draft).unwrap();
+        assert!(store.projects(false).unwrap().iter().any(|p| p.id == project.id), "reads see the new project");
+        let lane = store.lanes(project.id.clone()).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+        let mut task = store.create_task(lane.id.clone(), "From the desktop".into(), false).unwrap();
+        task.notes = "Only this changed".into();
+        let saved = store.update_task(task.clone()).unwrap();
+        assert_eq!(saved.notes, "Only this changed");
+        assert_eq!(store.tasks(project.id.clone()).unwrap()[0].notes, "Only this changed");
+        let mut fields: Vec<String> =
+            store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
+        fields.sort();
+        assert_eq!(fields, ["created", "notes"], "only the notes were sent");
+        store.delete_project(project.id.clone()).unwrap();
+        assert!(!store.projects(true).unwrap().iter().any(|p| p.id == project.id));
+    }
+}
