@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.0" date="2026-12-06">
+      <description>
+        <p>Board and module templates, read-only share links, and a server sign-in with optional two-step codes and app tokens.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-05">
       <description>
         <p>First Linux release.</p>

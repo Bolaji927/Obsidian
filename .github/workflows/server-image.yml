@@ -1,5 +1,5 @@
 # Builds the OpenBoard server image and publishes it to GitHub Container Registry:
-#   ghcr.io/bolaji927/openboard-server:latest
+#   ghcr.io/bolaji927/openboard-server:latest, :<version> (from server/Cargo.toml) and :sha-<commit>
 name: Server image
 
 on:
@@ -32,12 +32,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - id: version
+        run: echo "value=$(sed -n 's/^version = "\(.*\)"/\1/p' server/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/openboard-server
           tags: |
             type=raw,value=latest
+            type=raw,value=${{ steps.version.outputs.value }}
             type=sha,format=short
 
       - uses: docker/build-push-action@v6

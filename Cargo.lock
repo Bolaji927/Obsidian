@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "openboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "openboard-core",
@@ -3583,7 +3583,7 @@ dependencies = [
 
 [[package]]
 name = "openboard-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3595,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "openboard-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",
