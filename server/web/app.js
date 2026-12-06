@@ -347,7 +347,7 @@ function render() {
   app.classList.toggle('panel-open', !!view.task);
   app.classList.toggle('drawer', view.drawer);
   applyTheme(project());
-  document.title = view.page === 'home' || !project() ? 'OpenBoard' : `${project().name} — OpenBoard`;
+  document.title = view.page === 'today' ? 'Today — OpenBoard' : view.page === 'home' || !project() ? 'OpenBoard' : `${project().name} — OpenBoard`;
   patch($('#sidebar'), sidebarHTML());
   patch($('#topbar'), topbarHTML());
   patch($('#page'), pageHTML());
@@ -363,6 +363,8 @@ function sidebarHTML() {
   const page = view.page;
   const rows = [];
   rows.push(`<button class="row ${page === 'home' ? 'on' : ''}" data-act="go" data-page="home">${ic('house')}<span class="label">Home</span></button>`);
+  const openToday = planIds(today()).map(liveTask).filter((t) => t && t.status !== 'done').length;
+  rows.push(`<button class="row ${page === 'today' ? 'on' : ''}" data-act="go" data-page="today">${ic('sun')}<span class="label">Today</span><span class="count">${openToday || ''}</span></button>`);
   if (p) {
     const open = tasksOf(p.id).filter((t) => t.status !== 'done').length;
     rows.push(`<div class="space-head">${glyph(p, true)}<span class="name">${esc(p.name)}</span><button class="btn bare round small" data-act="project-menu" title="Project">${ic('ellipsis')}</button></div>`);
@@ -417,7 +419,7 @@ function topbarHTML() {
   const home = view.page === 'home' || !p;
   return `
     <button class="btn bare round" data-act="open-drawer" aria-label="Menu">${ic('panel-left')}</button>
-    <button class="title" data-act="switch-project">${home ? `${ic('house', 's17')}<span>Home</span>` : `${glyph(p)}<span>${esc(p.name)}</span>`}${ic('chevron-down', 's11')}</button>
+    <button class="title" data-act="switch-project">${view.page === 'today' ? `${ic('sun', 's17')}<span>Today</span>` : home ? `${ic('house', 's17')}<span>Home</span>` : `${glyph(p)}<span>${esc(p.name)}</span>`}${ic('chevron-down', 's11')}</button>
     <button class="btn bare round" data-act="search" aria-label="Search">${ic('search')}</button>
     ${home ? '' : `<button class="btn bare round" data-act="project-menu" aria-label="Project">${ic('ellipsis')}</button>`}`;
 }
@@ -426,6 +428,7 @@ function topbarHTML() {
 
 function pageHTML() {
   const p = project();
+  if (view.page === 'today') return todayHTML();
   if (!p && view.page !== 'home') {
     return emptyState('folder', 'No projects yet', 'A project holds work items, lanes, labels, and modules.', `<button class="btn primary" data-act="new-project">${ic('plus')} New project</button>`);
   }
@@ -627,6 +630,7 @@ function renderPanel() {
     `<div class="history">${[...changes].sort((a, b) => b.at - a.at).map(changeHTML).join('')}</div>`;
   patch(el, `
     <div class="panel-head">${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span><span class="grow"></span>
+      <button class="btn bare round ${planIds(today()).includes(t.id) ? 'today-on' : ''}" data-act="toggle-today" title="${planIds(today()).includes(t.id) ? 'On today’s plan (D)' : 'Add to today’s plan (D)'}">${ic('sun')}</button>
       <button class="btn bare round" data-act="task-menu" title="More">${ic('ellipsis')}</button>
       <button class="btn bare round" data-act="close-panel" title="Close (Esc)">${ic(phone() ? 'chevron-down' : 'x')}</button></div>
     <div class="panel-body" data-scroll="panel-${t.id}">
@@ -788,6 +792,7 @@ const choice = (label, checked, act, extra = {}) => ({ label, checked, act, ...e
 function openOverlay(kind, data = {}) {
   closeMenu();
   overlay = { kind, ...data };
+  if (kind === 'settings') loadReminders();
   view.drawer = false;
   render();
   setTimeout(() => $('#overlay [autofocus]')?.focus(), 30);
@@ -806,7 +811,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML, review: reviewHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -827,6 +832,9 @@ function commands() {
     { label: 'Templates', icon: 'layout-template', run: () => openOverlay('templates') },
     p && { label: `Save ${p.name} as a template`, icon: 'layout-template', run: () => saveBoardTemplate(p) },
     { label: 'Home', icon: 'house', sub: 'Alt 0', run: () => go('home') },
+    { label: 'Today', icon: 'sun', sub: 'T', run: () => { view.todayOffset = 0; go('today'); } },
+    { label: 'Weekly review', icon: 'history', run: () => openReview(0) },
+    { label: 'Undo', icon: 'undo-2', sub: `${MOD}Z`, run: () => undo(false) },
     p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
     { label: settings.workLayout === 'list' ? 'Show as board' : 'Show as list', icon: settings.workLayout === 'list' ? 'columns-3' : 'list', run: () => { setSetting('workLayout', settings.workLayout === 'list' ? 'board' : 'list'); go('work'); } },
     { label: isDark() ? 'Light appearance' : 'Dark appearance', icon: isDark() ? 'sun' : 'moon', run: () => setSetting('appearance', isDark() ? 'light' : 'dark') },
@@ -921,6 +929,7 @@ async function createTask() {
   if (!d.title.trim()) { toast('Give it a title.', true); $('.big-title')?.focus(); return; }
   const created = await api('create_task', { ...d, title: d.title.trim(), at_top: settings.newTaskPosition === 'top', due_date: d.due_date || null, module_id: d.module_id || null }).catch(() => null);
   if (!created) return;
+  pushUndo({ label: 'new work item', tasks: [{ id: created.id, task: null, index: 0 }], plans: [] });
   overlay = null;
   $('#overlay').innerHTML = '';
   toast(`Created ${I.project.get(created.project_id)?.key}-${created.number}`);
@@ -1044,6 +1053,7 @@ function settingsHTML() {
         ${toggle('showTaskID', 'Show id and type')}${toggle('showPriority', 'Show priority')}${toggle('showDueDate', 'Show due date')}${toggle('showLabels', 'Show labels')}${toggle('showModule', 'Show module')}
         ${toggle('confirmDeletes', 'Ask before deleting')}
       </div>
+      ${remindersHTML()}
       <div class="settings-title">Data</div>
       <div class="settings-group">
         <div class="formline"><span class="k">Everything, as JSON</span><button class="btn small" data-act="export">${ic('download', 's13')}Export</button></div>
@@ -1628,6 +1638,9 @@ function filterLabel(id) { view.page = 'work'; view.label = id; view.module = nu
 function updateTask(id, changes) {
   const t = I.task.get(id);
   if (!t) return;
+  const fields = Object.keys(changes);
+  const text = fields.length === 1 && (fields[0] === 'title' || fields[0] === 'notes');
+  remember(`${fields[0] === 'label_ids' ? 'labels' : fields[0] === 'due_date' ? 'due date' : fields[0] === 'module_id' ? 'module' : fields[0]} change`, [id], text ? `${id}:${fields[0]}` : null);
   Object.assign(t, changes);
   histories.delete(id);
   render();
@@ -1650,6 +1663,7 @@ function moveTaskLocally(id, laneId, index) {
   t.completed_at = lane.status === 'done' ? t.completed_at || Date.now() : null;
 }
 function moveTask(id, laneId, index) {
+  remember('move', [id]);
   moveTaskLocally(id, laneId, index);
   histories.delete(id);
   render();
@@ -1685,7 +1699,7 @@ function saveNotes() {
   const el = $('#panel .notes-edit');
   const t = view.task && I.task.get(view.task);
   if (!el || !t) return;
-  if (el.value !== t.notes) { t.notes = el.value; send('update_task', { id: t.id, notes: el.value }); histories.delete(t.id); }
+  if (el.value !== t.notes) { remember('notes change', [t.id], `${t.id}:notes`); t.notes = el.value; send('update_task', { id: t.id, notes: el.value }); histories.delete(t.id); }
 }
 function saveOpenFields() { saveTitle(); saveNotes(); }
 
@@ -1791,7 +1805,7 @@ function taskMenu(anchor, t) {
     { label: 'Copy id', icon: 'copy', sub: ref(t), act: () => navigator.clipboard?.writeText(ref(t)).then(() => toast(`Copied ${ref(t)}`)) },
     t.status !== 'done' && { label: 'Mark done', icon: 'circle-check-big', sub: `${MOD}Enter`, act: () => markDone(t.id) },
     '-',
-    { label: 'Archive', icon: 'archive', act: async () => { await api('archive_task', { id: t.id }).catch(() => null); toast(`Archived ${ref(t)}`); view.task = null; load(); } },
+    { label: 'Archive', icon: 'archive', act: async () => { remember('archive', [t.id]); await api('archive_task', { id: t.id }).catch(() => null); toast(`Archived ${ref(t)} · ${MOD}Z undoes`); view.task = null; load(); } },
     { label: 'Delete…', icon: 'trash-2', danger: true, act: async () => {
       if (!(await confirmDelete(`Delete ${ref(t)}?`, 'It goes for good, with its history. Archive keeps it.'))) return;
       await api('delete_task', { id: t.id }).catch(() => null); view.task = null; load();
@@ -1829,7 +1843,19 @@ async function newModule(pid = view.project) {
 /* ---------- Click handlers ---------- */
 
 const A = {
-  go: (el) => go(el.dataset.page),
+  go: (el) => { if (el.dataset.page === 'today') view.todayOffset = 0; go(el.dataset.page); },
+  'today-check': (el) => { const t = I.task.get(el.dataset.id); if (t && t.status !== 'done') markDone(t.id); },
+  'today-plan': (el) => plan(el.dataset.id),
+  'today-unplan': (el) => unplan(el.dataset.id),
+  'today-tomorrow': (el) => planTomorrow(el.dataset.id),
+  'today-move-open': () => moveOpenToTomorrow(),
+  'today-shift': (el) => { const v = Number(el.dataset.v); view.todayOffset = v === 0 ? 0 : (view.todayOffset || 0) + v; view.todayQuery = ''; render(); },
+  'toggle-today': () => toggleToday(view.task),
+  'open-review': () => openReview(0),
+  'review-shift': (el) => openReview(Math.min(0, overlay.offset + Number(el.dataset.v))),
+  'review-copy': () => copyText(overlay.review.markdown).then(() => toast('Copied')),
+  'rem-new-topic': () => saveReminders({ ntfy_topic: randomTopic() }),
+  'rem-test': async () => { if (await api('test_reminder').catch(() => null)) toast('Sent. It should show on your phone in a few seconds.'); },
   space: (el) => openSpace(el.dataset.id),
   task: (el) => openTask(el.dataset.id),
   search: () => openOverlay('search', { query: '', results: null }),
@@ -1837,7 +1863,7 @@ const A = {
   'open-drawer': () => { view.drawer = true; render(); },
   'close-drawer': () => { view.drawer = false; render(); },
   'switch-project': (el) => openMenu(el, [
-    choice('Home', view.page === 'home', () => go('home'), { icon: 'house' }), '-',
+    choice('Home', view.page === 'home', () => go('home'), { icon: 'house' }), choice('Today', view.page === 'today', () => { view.todayOffset = 0; go('today'); }, { icon: 'sun' }), '-',
     ...I.active.map((p) => choice(p.name, p.id === view.project && view.page !== 'home', () => openSpace(p.id), { html: glyph(p), sub: p.key })),
     '-', { label: 'New project', icon: 'plus', act: () => openProjectSheet() },
   ]),
@@ -2048,6 +2074,7 @@ document.addEventListener('input', (e) => {
     case 'title': autosize(el); clearTimeout(titleTimer); titleTimer = setTimeout(saveTitle, 2000); break;
     case 'notes': autosize(el); clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 2000); break;
     case 'search': searchInput(v); break;
+    case 'today-add': view.todayQuery = v; patch($('#today-results'), todayResults()); break;
     case 'draft-title': overlay.draft.title = v; break;
     case 'draft-notes': overlay.draft.notes = v; break;
     case 'ask': overlay.value = v; break;
@@ -2064,6 +2091,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (overlay?.kind === 'markdown' && markdownChange(el)) return;
+  if (overlay?.kind === 'settings' && reminderChange(el)) return;
   switch (el.dataset.change) {
     case 'due': updateTask(view.task, { due_date: el.value || null }); break;
     case 'draft-due': overlay.draft.due_date = el.value; break;
@@ -2082,6 +2110,259 @@ document.addEventListener('focusout', (e) => {
   }
 });
 
+/* ================= Today ================= */
+
+// The day's plan lives on the server (`today` in the state): the same plan the desktop app, agents
+// and the phone reminders use. The page works it out from the state, like the core's `compose`.
+const PRIO_RANK = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
+const dayAdd = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return dayString(d); };
+const todayDay = () => dayAdd(today(), view.todayOffset || 0);
+const liveTask = (id) => { const t = I.task.get(id); return t && !t.archived_at && !I.project.get(t.project_id)?.archived ? t : null; };
+const planIds = (day) => (D.today || []).filter((e) => e.day === day).sort(byOrder).map((e) => e.task_id);
+
+function composeToday(day) {
+  const planned = planIds(day).map(liveTask).filter(Boolean);
+  const plannedIds = new Set(planned.map((t) => t.id));
+  const open = D.tasks.filter((t) => t.status !== 'done' && liveTask(t.id) && !plannedIds.has(t.id));
+  const rank = (a, b) => (a.due_date || '').localeCompare(b.due_date || '') || PRIO_RANK[b.priority] - PRIO_RANK[a.priority] || a.created_at - b.created_at;
+  const due = open.filter((t) => t.due_date === day).sort(rank);
+  const overdue = open.filter((t) => isDay(t.due_date) && t.due_date < day).sort(rank);
+  const earlier = (D.today || []).map((e) => e.day).filter((d) => d < day).sort().pop() || '';
+  const shown = new Set([...due, ...overdue].map((t) => t.id));
+  const carried = earlier ? planIds(earlier).map(liveTask).filter((t) => t && t.status !== 'done' && !plannedIds.has(t.id) && !shown.has(t.id)) : [];
+  return { day, planned, due, overdue, carried, carriedFrom: carried.length ? earlier : '', done: planned.filter((t) => t.status === 'done').length };
+}
+
+function todayRow(t, planned) {
+  const p = I.project.get(t.project_id);
+  const done = t.status === 'done';
+  return `<div class="trow today-row ${done ? 'done' : ''} ${view.task === t.id ? 'on' : ''}">
+    <button class="tcheck ${done ? 'on' : ''}" data-act="${planned ? 'today-check' : 'today-plan'}" data-id="${t.id}" title="${planned ? (done ? 'Done' : 'Mark done') : 'Add to the day'}">${ic(planned ? (done ? 'circle-check-big' : 'circle') : 'circle-plus')}</button>
+    <button class="open" data-act="task" data-id="${t.id}">${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span><span class="title">${esc(t.title)}</span></button>
+    ${p ? `<span class="proj">${glyph(p)}${esc(p.name)}</span>` : ''}
+    <span class="chips">${dueChip(t)}</span>
+    ${planned && !done ? `<button class="btn bare round small" data-act="today-tomorrow" data-id="${t.id}" title="Move to the next day">${ic('arrow-right', 's13')}</button>` : ''}
+    ${planned ? `<button class="btn bare round small" data-act="today-unplan" data-id="${t.id}" title="Take off the day">${ic('x', 's13')}</button>` : ''}
+  </div>`;
+}
+
+function todayResults() {
+  const q = (view.todayQuery || '').trim().toLowerCase();
+  if (!q) return '';
+  const planned = new Set(planIds(todayDay()));
+  const words = q.split(/\s+/);
+  const hits = D.tasks.filter((t) => t.status !== 'done' && liveTask(t.id) && !planned.has(t.id))
+    .filter((t) => { const hay = `${ref(t)} ${t.title} ${t.notes}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .slice(0, 8);
+  return hits.length ? hits.map((t) => todayRow(t, false)).join('') : `<div class="trow" style="color:var(--text-3)">No open work items match.</div>`;
+}
+
+function todayHTML() {
+  const plan = composeToday(todayDay());
+  const off = view.todayOffset || 0;
+  const title = off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : off === -1 ? 'Yesterday' : parseDay(plan.day).toLocaleDateString(undefined, { weekday: 'long' });
+  const date = parseDay(plan.day).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  const n = plan.planned.length;
+  const block = (heading, icon, tasks) => tasks.length ? `<div class="block"><h3>${ic(icon, 's13')}${heading}<span class="n">${tasks.length}</span></h3><div class="box">${tasks.map((t) => todayRow(t, false)).join('')}</div></div>` : '';
+  return `<div class="content" data-scroll="today"><div class="home today">
+    <div class="today-head"><div><h2>${title}</h2><p class="sub">${date} · ${n ? `${plan.done} of ${n} done` : 'Nothing planned yet'}</p></div><span class="grow"></span><div class="today-nav">
+      <button class="btn bare round" data-act="today-shift" data-v="-1" title="Day before">${ic('chevron-left')}</button>
+      <button class="btn small" data-act="today-shift" data-v="0" ${off === 0 ? 'disabled' : ''}>Today</button>
+      <button class="btn bare round" data-act="today-shift" data-v="1" title="Next day">${ic('chevron-right')}</button>
+      <button class="btn small" data-act="open-review">${ic('history', 's13')}Weekly review</button></div></div>
+    <div class="block"><h3>${ic('sun', 's13')}Planned<span class="n">${n ? `${plan.done} of ${n} done` : ''}</span></h3>
+      <div class="box">
+        ${n ? `<div class="progress today-progress"><i style="width:${(100 * plan.done) / n}%"></i></div>` : ''}
+        ${plan.planned.map((t) => todayRow(t, true)).join('') || `<div class="trow" style="color:var(--text-3)">Pick what you'll work on: add items below, or search.</div>`}
+        <input class="today-add" data-input="today-add" data-keep="today-add" placeholder="Add a work item to the day… (type to search)" value="${esc(view.todayQuery || '')}">
+        <div id="today-results">${todayResults()}</div>
+        ${plan.planned.length > plan.done ? `<div class="today-foot"><button class="btn small" data-act="today-move-open">${ic('arrow-right', 's13')}Move what's open to the next day</button></div>` : ''}
+      </div></div>
+    ${block('Overdue', 'circle-alert', plan.overdue)}
+    ${block(off === 0 ? 'Due today' : 'Due this day', 'calendar', plan.due)}
+    ${block(`Still open from ${plan.carriedFrom ? shortDay(plan.carriedFrom) : ''}`, 'history', plan.carried)}
+  </div></div>`;
+}
+
+function setPlanLocally(day, ids) {
+  D.today = (D.today || []).filter((e) => e.day !== day).concat(ids.map((task_id, i) => ({ day, task_id, sort_order: i })));
+}
+function plan(id, day = todayDay()) {
+  rememberPlans('plan change', [day]);
+  const ids = planIds(day);
+  if (!ids.includes(id)) setPlanLocally(day, [...ids, id]);
+  view.todayQuery = '';
+  render();
+  send('plan_task', { day, task_id: id });
+}
+function unplan(id, day = todayDay()) {
+  rememberPlans('plan change', [day]);
+  setPlanLocally(day, planIds(day).filter((x) => x !== id));
+  render();
+  send('unplan_task', { day, task_id: id });
+}
+function planTomorrow(id) {
+  const day = todayDay(), next = dayAdd(day, 1);
+  rememberPlans('move to tomorrow', [day, next]);
+  setPlanLocally(day, planIds(day).filter((x) => x !== id));
+  if (!planIds(next).includes(id)) setPlanLocally(next, [...planIds(next), id]);
+  render();
+  send('plan_task', { day: next, task_id: id }).then(() => send('unplan_task', { day, task_id: id }));
+  toast('Moved to the next day');
+}
+async function moveOpenToTomorrow() {
+  const day = todayDay(), next = dayAdd(day, 1);
+  rememberPlans('move to tomorrow', [day, next]);
+  const result = await api('move_open_plan', { from: day, to: next }).catch(() => null);
+  if (result) toast(result.moved === 1 ? 'Moved 1 open item to the next day' : `Moved ${result.moved} open items to the next day`);
+  load();
+}
+function toggleToday(id) {
+  if (!id) return;
+  const day = today();
+  if (planIds(day).includes(id)) { unplan(id, day); toast('Taken off today’s plan'); } else { plan(id, day); toast('Added to today’s plan'); }
+}
+
+/* ---------- Weekly review ---------- */
+
+async function openReview(offset = 0) {
+  const day = dayAdd(today(), offset * 7);
+  const review = await api('weekly_review', { day, utc_offset_minutes: -new Date().getTimezoneOffset() }).catch(() => null);
+  if (!review) return;
+  openOverlay('review', { offset, review });
+}
+function reviewHTML() {
+  const r = overlay.review;
+  const span = `${parseDay(r.week_start).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${parseDay(r.week_end).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  return `<div class="sheet wide" role="dialog" aria-label="Weekly review">
+    <div class="sheet-head">${ic('history')}<h2>Weekly review</h2><span class="grow"></span><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body"><div class="review-sum"><b>${span}</b> · ${esc(r.summary)}</div><div class="md review-md">${markdown(r.markdown.replace(/^# .*\n+/, '').replace(`${r.summary}\n`, ''))}</div></div>
+    <div class="sheet-foot"><button class="btn bare round" data-act="review-shift" data-v="-1" title="Week before">${ic('chevron-left')}</button>
+      <button class="btn bare round" data-act="review-shift" data-v="1" title="Next week" ${overlay.offset >= 0 ? 'disabled' : ''}>${ic('chevron-right')}</button>
+      <span class="grow"></span><button class="btn" data-act="review-copy">${ic('copy', 's13')}Copy</button><button class="btn primary" data-act="close-overlay">Done</button></div>
+  </div>`;
+}
+
+/* ---------- Reminder settings ---------- */
+
+let reminders = null;
+async function loadReminders() {
+  reminders = await api('reminder_settings').catch(() => null);
+  if (overlay?.kind === 'settings') renderOverlay();
+}
+const randomTopic = () => 'openboard-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
+async function saveReminders(change) {
+  if (!reminders) return;
+  const next = { ...reminders, ...change, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || '', app_url: location.origin };
+  if (next.phone && !next.ntfy_topic.trim()) next.ntfy_topic = randomTopic();
+  if (!next.ntfy_server.trim()) next.ntfy_server = 'https://ntfy.sh';
+  const saved = await api('save_reminder_settings', { settings: next }).catch(() => null);
+  if (saved) reminders = saved;
+  renderOverlay();
+}
+function remindersHTML() {
+  if (!reminders) return `<div class="settings-title">Reminders</div><div class="settings-group"><div class="formline"><span class="k" style="color:var(--text-3)">Loading…</span></div></div>`;
+  const r = reminders;
+  const time = (key, label, hint = '') => `<div class="formline"><span class="k">${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="time" value="${esc(r[key])}" data-change="rem-time" data-k="${key}"></div>`;
+  const toggle = (key, label, hint = '') => `<div class="formline"><span class="k">${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" class="switch" ${r[key] ? 'checked' : ''} data-change="rem-toggle" data-k="${key}"></div>`;
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  return `<div class="settings-title">Reminders</div>
+    <div class="settings-group">
+      <div class="formline"><span class="k" style="color:var(--text-2);font-size:12px">Plan your day on the Today page. Reminders ask about it: what's due in the morning, a check-in at midday, what's left two hours before the end of the day, and a wrap-up, plus a weekly review. Times are in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'your time zone')}; clear one to turn it off.</span></div>
+      ${toggle('enabled', 'Reminders')}
+      ${time('morning', 'Plan your day')}${time('midday', 'Midday check-in')}${time('afternoon', 'Two hours left')}${time('end_of_day', 'Wrap up the day')}
+      <div class="formline"><span class="k">Weekly review</span><select data-change="rem-day">${days.map((d, i) => `<option value="${i + 1}" ${r.review_weekday === i + 1 ? 'selected' : ''}>${d}</option>`).join('')}</select><input type="time" value="${esc(r.review_time)}" data-change="rem-time" data-k="review_time"></div>
+      <div class="formline"><span class="k">Weekends too<small>Off: the day's reminders come Monday to Friday.</small></span><input type="checkbox" class="switch" ${r.workdays.includes(6) && r.workdays.includes(7) ? 'checked' : ''} data-change="rem-weekends"></div>
+      ${toggle('desktop', 'Desktop app notifications', 'From the OpenBoard desktop app while it is open.')}
+      ${toggle('phone', 'Phone notifications (ntfy)', 'This server sends them, so they come even when your computer is off.')}
+      ${r.phone ? `
+      <div class="formline"><span class="k" style="color:var(--text-3);font-size:11.5px">Install the free ntfy app (App Store, Google Play, or F-Droid), tap +, and subscribe to the topic below on the same server. Anyone who knows a topic on ntfy.sh can read it, so keep the long random name, or use your own ntfy server with a token.</span></div>
+      <div class="formline"><span class="k">ntfy server</span><input class="field" value="${esc(r.ntfy_server)}" data-change="rem-text" data-k="ntfy_server" placeholder="https://ntfy.sh"></div>
+      <div class="formline"><span class="k">Topic</span><input class="field" value="${esc(r.ntfy_topic)}" data-change="rem-text" data-k="ntfy_topic"><button class="btn small" data-act="rem-new-topic" title="A new random topic">${ic('sparkles', 's13')}New</button></div>
+      <div class="formline"><span class="k">Access token<small>Only for a protected topic on your own ntfy server.</small></span><input class="field" type="password" autocomplete="off" data-change="rem-token" placeholder="${r.ntfy_token_set ? 'Saved (empty keeps it)' : 'None'}"></div>
+      <div class="formline"><span class="k"></span><button class="btn small" data-act="rem-test">Send a test</button></div>` : ''}
+    </div>`;
+}
+function reminderChange(el) {
+  switch (el.dataset.change) {
+    case 'rem-time': saveReminders({ [el.dataset.k]: el.value }); return true;
+    case 'rem-toggle': saveReminders({ [el.dataset.k]: el.checked }); return true;
+    case 'rem-day': saveReminders({ review_weekday: Number(el.value) }); return true;
+    case 'rem-weekends': saveReminders({ workdays: el.checked ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5] }); return true;
+    case 'rem-text': saveReminders({ [el.dataset.k]: el.value.trim() }); return true;
+    case 'rem-token': if (el.value.trim()) saveReminders({ ntfy_token: el.value.trim() }); return true;
+  }
+  return false;
+}
+
+/* ================= Undo ================= */
+
+// Before a change the page keeps a copy of each work item it touches (and of a day's plan); undo
+// puts them back through the same calls, and keeps what it replaced for redo. A new work item's
+// "before" is "not there": undoing it archives it. Deleting asks first and isn't undone.
+const undoStack = [], redoStack = [];
+let lastUndoKey = null, lastUndoAt = 0;
+function snapTask(id) {
+  const t = I.task.get(id);
+  if (!t) return { id, task: null, index: 0 };
+  const lane = (I.byLane.get(t.lane_id) || []).slice().sort(byOrder);
+  return { id, task: structuredClone(t), index: Math.max(0, lane.indexOf(t)) };
+}
+function pushUndo(step, key = null) {
+  const now = Date.now();
+  if (key && key === lastUndoKey && now - lastUndoAt < 60000 && undoStack.length) { lastUndoAt = now; redoStack.length = 0; return; }
+  lastUndoKey = key; lastUndoAt = now;
+  undoStack.push(step);
+  if (undoStack.length > 50) undoStack.shift();
+  redoStack.length = 0;
+}
+function remember(label, ids, key = null) { pushUndo({ label, tasks: ids.map(snapTask), plans: [] }, key); }
+function rememberPlans(label, days) { pushUndo({ label, tasks: [], plans: days.map((day) => ({ day, ids: planIds(day) })) }); }
+// What `step` would change, as it is now (an item missing from the state is archived).
+function captureLike(step) {
+  return {
+    label: step.label,
+    tasks: step.tasks.map((s) => (I.task.has(s.id) ? snapTask(s.id) : { ...s, archived: !!s.task || s.archived })),
+    plans: step.plans.map(({ day }) => ({ day, ids: planIds(day) })),
+  };
+}
+async function restoreStep(step) {
+  for (const s of step.tasks) {
+    const current = I.task.get(s.id);
+    if (!s.task || s.archived) { if (current) await api('archive_task', { id: s.id }); continue; }
+    if (!current) await api('restore_task', { id: s.id });
+    const want = s.task;
+    const fields = {};
+    for (const k of ['title', 'notes', 'kind', 'priority', 'due_date', 'module_id']) if (!current || JSON.stringify(current[k]) !== JSON.stringify(want[k])) fields[k] = want[k];
+    if (!current || [...current.label_ids].sort().join() !== [...want.label_ids].sort().join()) fields.label_ids = want.label_ids;
+    if (Object.keys(fields).length) await api('update_task', { id: s.id, ...fields });
+    const now = current && snapTask(s.id);
+    if (!now || now.task.lane_id !== want.lane_id || now.index !== s.index) await api('move_task', { id: s.id, lane_id: want.lane_id, index: s.index });
+    histories.delete(s.id);
+  }
+  for (const p of step.plans) await api('set_day_plan', { day: p.day, task_ids: p.ids });
+}
+let undoing = false;
+async function undo(redo = false) {
+  if (undoing) return;
+  const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
+  const step = from.pop();
+  if (!step) return toast(redo ? 'Nothing to redo' : 'Nothing to undo');
+  undoing = true;
+  lastUndoKey = null;
+  const inverse = captureLike(step);
+  try {
+    await restoreStep(step);
+    to.push(inverse);
+    toast(`${redo ? 'Redid' : 'Undid'} ${step.label}`);
+  } catch {
+    // The error showed as a toast.
+  } finally {
+    undoing = false;
+    load();
+  }
+}
+
 /* ---------- Keyboard ---------- */
 
 document.addEventListener('keydown', (e) => {
@@ -2090,6 +2371,7 @@ document.addEventListener('keydown', (e) => {
   const inField = typing(t);
   if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay?.kind === 'search' ? closeOverlay() : A.search(); return; }
   if (e.key === 'Escape') {
+    if (t.dataset?.input === 'today-add' && t.value) { view.todayQuery = ''; t.value = ''; patch($('#today-results'), ''); return; }
     if ($('#menu').innerHTML) return closeMenu();
     if (overlay) return closeOverlay();
     if (inField) return t.blur();
@@ -2110,6 +2392,9 @@ document.addEventListener('keydown', (e) => {
   if (overlay?.kind === 'ask' && e.key === 'Enter' && !(overlay.multiline && !mod)) { e.preventDefault(); return askOK(); }
   if (overlay?.kind === 'project' && e.key === 'Enter' && t.tagName === 'INPUT') { e.preventDefault(); return saveProject(); }
   if (t.dataset?.input === 'title' && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
+  if (t.dataset?.input === 'today-add' && e.key === 'Enter') { e.preventDefault(); const id = $('#today-results [data-act="today-plan"]')?.dataset.id; if (id) plan(id); return; }
+  if (t.dataset?.input === 'today-add' && e.key === 'Escape') { view.todayQuery = ''; t.value = ''; patch($('#today-results'), ''); return; }
+  if (mod && !inField && !overlay && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) { e.preventDefault(); return undo(e.key.toLowerCase() === 'y' || e.shiftKey); }
   if (mod && e.key === 'Enter' && view.task) { e.preventDefault(); return markDone(view.task); }
   if (mod && e.key === '\\') { e.preventDefault(); return A['toggle-sidebar'](); }
   if (mod && e.key === ',') { e.preventDefault(); return openOverlay('settings'); }
@@ -2129,6 +2414,8 @@ document.addEventListener('keydown', (e) => {
   if (e.altKey) return;
   if (e.key === '/' ) { e.preventDefault(); return A.search(); }
   if (e.key === 'n' || e.key === 'c') { e.preventDefault(); return newTask(); }
+  if (e.key === 't') { e.preventDefault(); view.todayOffset = 0; return go('today'); }
+  if (e.key === 'd' && view.task) { e.preventDefault(); return toggleToday(view.task); }
   if (e.key === ']') return moveSelected(1);
   if (e.key === '[') return moveSelected(-1);
 });
@@ -2369,11 +2656,23 @@ function showLogin(mode) {
   };
 }
 
+// A reminder on the phone opens /#today or /#review.
+function route() {
+  const hash = location.hash.slice(1);
+  if (hash !== 'today' && hash !== 'review') return;
+  view.todayOffset = 0;
+  go('today');
+  if (hash === 'review') openReview(0);
+  history.replaceState(null, '', location.pathname);
+}
+addEventListener('hashchange', () => { if (D) route(); });
+
 async function start() {
   session = await fetch('/api/session').then((r) => r.json()).catch(() => ({}));
   if (session.token_required && !session.signed_in) return showLogin();
   await load();
   connect();
+  route();
 }
 
 (async function boot() {
