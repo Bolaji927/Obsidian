@@ -86,6 +86,7 @@ function index() {
   I.byLane = groupBy(D.tasks, 'lane_id');
   I.tasks = groupBy(D.tasks, 'project_id');
   I.pins = groupBy(D.pins, 'project_id');
+  indexTime();
 }
 
 const project = () => I.project?.get(view.project);
@@ -347,7 +348,7 @@ function render() {
   app.classList.toggle('panel-open', !!view.task);
   app.classList.toggle('drawer', view.drawer);
   applyTheme(project());
-  document.title = view.page === 'today' ? 'Today — OpenBoard' : view.page === 'home' || !project() ? 'OpenBoard' : `${project().name} — OpenBoard`;
+  document.title = view.page === 'today' ? 'Today — OpenBoard' : view.page === 'calendar-all' ? 'Calendar — OpenBoard' : view.page === 'home' || !project() ? 'OpenBoard' : `${project().name} — OpenBoard`;
   patch($('#sidebar'), sidebarHTML());
   patch($('#topbar'), topbarHTML());
   patch($('#page'), pageHTML());
@@ -365,11 +366,13 @@ function sidebarHTML() {
   rows.push(`<button class="row ${page === 'home' ? 'on' : ''}" data-act="go" data-page="home">${ic('house')}<span class="label">Home</span></button>`);
   const openToday = planIds(today()).map(liveTask).filter((t) => t && t.status !== 'done').length;
   rows.push(`<button class="row ${page === 'today' ? 'on' : ''}" data-act="go" data-page="today">${ic('sun')}<span class="label">Today</span><span class="count">${openToday || ''}</span></button>`);
+  rows.push(`<button class="row ${page === 'calendar-all' ? 'on' : ''}" data-act="go" data-page="calendar-all">${ic('calendar')}<span class="label">Calendar</span></button>`);
+  rows.push(timerRowHTML());
   if (p) {
     const open = tasksOf(p.id).filter((t) => t.status !== 'done').length;
     rows.push(`<div class="space-head">${glyph(p, true)}<span class="name">${esc(p.name)}</span><button class="btn bare round small" data-act="project-menu" title="Project">${ic('ellipsis')}</button></div>`);
     const tab = (id, icon, label, count = '') => `<button class="row ${page === id && !(id === 'work' && (view.module || view.label)) ? 'on' : ''}" data-act="go" data-page="${id}">${ic(icon)}<span class="label">${label}</span>${count !== '' ? `<span class="count">${count}</span>` : ''}</button>`;
-    rows.push(tab('overview', 'layout-grid', 'Overview'), tab('work', 'columns-3', 'Work items', open), tab('modules', 'package', 'Modules'), tab('labels', 'tag', 'Labels'), tab('archive', 'archive', 'Archive'));
+    rows.push(tab('overview', 'layout-grid', 'Overview'), tab('work', 'columns-3', 'Work items', open), tab('modules', 'package', 'Modules'), tab('labels', 'tag', 'Labels'), tab('calendar', 'calendar', 'Calendar'), tab('time', 'clock', 'Time'), tab('archive', 'archive', 'Archive'));
 
     const pins = (I.pins.get(p.id) || []).map((pin) => {
       if (pin.kind === 'task') {
@@ -393,7 +396,7 @@ function sidebarHTML() {
     }).join('');
     rows.push(section('labels', 'Labels', labels || `<div class="row" style="color:var(--side-text-2)">No labels</div>`, 'new-label'));
   }
-  const dots = I.active.map((q) => `<button class="sdot ${q.id === view.project && page !== 'home' ? 'on' : ''}" data-act="space" data-id="${q.id}" title="${esc(q.name)}">${q.id === view.project ? glyph(q) : '<i class="d"></i>'}</button>`).join('');
+  const dots = I.active.map((q) => `<button class="sdot ${q.id === view.project && page !== 'home' && page !== 'calendar-all' ? 'on' : ''}" data-act="space" data-id="${q.id}" title="${esc(q.name)}">${q.id === view.project ? glyph(q) : '<i class="d"></i>'}</button>`).join('');
   return `
     <div class="side-top">
       <button class="side-search" data-act="search">${ic('search', 's13')}<span>Search</span><kbd>${MOD}K</kbd></button>
@@ -416,10 +419,10 @@ function section(id, title, body, add) {
 
 function topbarHTML() {
   const p = project();
-  const home = view.page === 'home' || !p;
+  const home = view.page === 'home' || view.page === 'calendar-all' || !p;
   return `
     <button class="btn bare round" data-act="open-drawer" aria-label="Menu">${ic('panel-left')}</button>
-    <button class="title" data-act="switch-project">${view.page === 'today' ? `${ic('sun', 's17')}<span>Today</span>` : home ? `${ic('house', 's17')}<span>Home</span>` : `${glyph(p)}<span>${esc(p.name)}</span>`}${ic('chevron-down', 's11')}</button>
+    <button class="title" data-act="switch-project">${view.page === 'today' ? `${ic('sun', 's17')}<span>Today</span>` : view.page === 'calendar-all' ? `${ic('calendar', 's17')}<span>Calendar</span>` : home ? `${ic('house', 's17')}<span>Home</span>` : `${glyph(p)}<span>${esc(p.name)}</span>`}${ic('chevron-down', 's11')}</button>
     <button class="btn bare round" data-act="search" aria-label="Search">${ic('search')}</button>
     ${home ? '' : `<button class="btn bare round" data-act="project-menu" aria-label="Project">${ic('ellipsis')}</button>`}`;
 }
@@ -429,6 +432,7 @@ function topbarHTML() {
 function pageHTML() {
   const p = project();
   if (view.page === 'today') return todayHTML();
+  if (view.page === 'calendar-all') return calendarHTML(null);
   if (!p && view.page !== 'home') {
     return emptyState('folder', 'No projects yet', 'A project holds work items, lanes, labels, and modules.', `<button class="btn primary" data-act="new-project">${ic('plus')} New project</button>`);
   }
@@ -439,6 +443,8 @@ function pageHTML() {
     case 'modules': return modulesHTML(p);
     case 'labels': return labelsHTML(p);
     case 'archive': return archiveHTML(p);
+    case 'calendar': return calendarHTML(p.id);
+    case 'time': return timeHTML(p);
     default: return workHTML(p) + fab;
   }
 }
@@ -490,6 +496,8 @@ function cardHTML(t) {
   labels.slice(0, 2).forEach((l) => chips.push(labelChip(l)));
   if (labels.length > 2) chips.push(`<span class="chip">+${labels.length - 2}</span>`);
   if (module) chips.push(`<span class="chip">${ic('package', 's11')}<span>${esc(module.name)}</span></span>`);
+  const time = timeChip(t);
+  if (time) chips.push(time);
   return `<div class="card ${view.task === t.id ? 'on' : ''} ${t.status === 'done' ? 'done' : ''}" data-act="task" data-id="${t.id}" data-task="${t.id}">
     ${settings.showTaskID ? `<div class="meta">${kindIcon(t.kind)}<span>${esc(ref(t))}</span></div>` : ''}
     <div class="title">${esc(t.title)}</div>
@@ -620,11 +628,13 @@ function renderPanel() {
       <span class="k">Due date</span><span class="due-row"><label class="prop ${t.due_date ? '' : 'placeholder'}">${ic('calendar', 's13')}<input type="date" value="${isDay(t.due_date) ? t.due_date : ''}" data-change="due" aria-label="Due date">${t.due_date ? `<span style="color:${dueTone(t) === 3 ? 'var(--red)' : 'var(--text-3)'};font-size:12px">${shortDay(t.due_date)}</span>` : ''}</label><button class="prop tbd ${t.due_date === TBD ? 'on' : ''}" data-act="due-tbd" title="To be decided: no date yet, but not forgotten" aria-pressed="${t.due_date === TBD}">TBD</button></span>
       <span class="k">Module</span><button class="prop ${module ? '' : 'placeholder'}" data-act="pick-module">${ic('package', 's13')}${module ? esc(module.name) : 'None'}</button>
       <span class="k">Labels</span><button class="prop ${labels.length ? '' : 'placeholder'}" data-act="pick-labels">${labels.length ? labels.map(labelChip).join('') : `${ic('tag', 's13')}None`}</button>
+      ${panelTimeProps(t)}
     </div>
     <div class="formlabel" style="margin-bottom:4px">Notes</div>
     ${editingNotes
       ? `<textarea class="notes-edit" data-input="notes" data-keep="notes" placeholder="Write in Markdown: # heading, - list, - [ ] checklist, **bold**, \`code\`">${esc(t.notes)}</textarea><div class="save-hint">Saves when you pause or leave the field.</div>`
-      : `<div class="notes-view md ${t.notes ? '' : 'placeholder'}" data-act="edit-notes">${t.notes ? markdown(t.notes) : 'Add notes…'}</div>`}`;
+      : `<div class="notes-view md ${t.notes ? '' : 'placeholder'}" data-act="edit-notes">${t.notes ? markdown(t.notes) : 'Add notes…'}</div>`}
+    ${panelTimeLog(t)}`;
   const changes = histories.get(t.id);
   const historyHTML = !changes ? `<div class="empty">Loading…</div>` : changes.length === 0 ? emptyState('history', 'No history yet', '') :
     `<div class="history">${[...changes].sort((a, b) => b.at - a.at).map(changeHTML).join('')}</div>`;
@@ -811,7 +821,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML, review: reviewHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML, review: reviewHTML, calexp: calendarExportHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -834,6 +844,12 @@ function commands() {
     { label: 'Home', icon: 'house', sub: 'Alt 0', run: () => go('home') },
     { label: 'Today', icon: 'sun', sub: 'T', run: () => { view.todayOffset = 0; go('today'); } },
     { label: 'Weekly review', icon: 'history', run: () => openReview(0) },
+    { label: 'Calendar, all projects', icon: 'calendar', run: () => go('calendar-all') },
+    p && { label: `${p.name} calendar`, icon: 'calendar', run: () => go('calendar') },
+    p && { label: `${p.name} timesheet`, icon: 'clock', run: () => go('time') },
+    view.task && I.task.get(view.task) && { label: isTiming(view.task) ? 'Stop the timer' : `Start a timer on ${ref(I.task.get(view.task))}`, icon: isTiming(view.task) ? 'square' : 'play', run: () => toggleTimer(view.task) },
+    !view.task && I.running && { label: 'Stop the timer', icon: 'square', run: () => stopTimer() },
+    (view.page === 'calendar' || view.page === 'calendar-all') && { label: 'Export the calendar month', icon: 'download', run: () => openCalendarExport() },
     { label: 'Undo', icon: 'undo-2', sub: `${MOD}Z`, run: () => undo(false) },
     p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
     { label: settings.workLayout === 'list' ? 'Show as board' : 'Show as list', icon: settings.workLayout === 'list' ? 'columns-3' : 'list', run: () => { setSetting('workLayout', settings.workLayout === 'list' ? 'board' : 'list'); go('work'); } },
@@ -1613,6 +1629,7 @@ function openSpace(id) {
   if (view.project !== id) { view.task = null; view.module = null; view.label = null; view.priorities = []; view.kinds = []; }
   view.project = id;
   if (view.page === 'home') view.page = 'work';
+  if (view.page === 'calendar-all') view.page = 'calendar';
   closeOverlayQuiet();
   go(view.page);
 }
@@ -1640,7 +1657,7 @@ function updateTask(id, changes) {
   if (!t) return;
   const fields = Object.keys(changes);
   const text = fields.length === 1 && (fields[0] === 'title' || fields[0] === 'notes');
-  remember(`${fields[0] === 'label_ids' ? 'labels' : fields[0] === 'due_date' ? 'due date' : fields[0] === 'module_id' ? 'module' : fields[0]} change`, [id], text ? `${id}:${fields[0]}` : null);
+  remember(`${fields[0] === 'label_ids' ? 'labels' : fields[0] === 'due_date' ? 'due date' : fields[0] === 'module_id' ? 'module' : fields[0] === 'estimate_minutes' ? 'estimate' : fields[0]} change`, [id], text ? `${id}:${fields[0]}` : null);
   Object.assign(t, changes);
   histories.delete(id);
   render();
@@ -2076,6 +2093,7 @@ document.addEventListener('input', (e) => {
     case 'search': searchInput(v); break;
     case 'today-add': view.todayQuery = v; patch($('#today-results'), todayResults()); break;
     case 'draft-title': overlay.draft.title = v; break;
+    case 'log': if (view.task) logDraft(view.task)[el.dataset.k] = v; break;
     case 'draft-notes': overlay.draft.notes = v; break;
     case 'ask': overlay.value = v; break;
     case 'acc': overlay.f[el.dataset.k] = v; break;
@@ -2091,9 +2109,13 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (overlay?.kind === 'markdown' && markdownChange(el)) return;
+  if (overlay?.kind === 'calexp' && calendarExportChange(el)) return;
   if (overlay?.kind === 'settings' && reminderChange(el)) return;
   switch (el.dataset.change) {
     case 'due': updateTask(view.task, { due_date: el.value || null }); break;
+    case 'estimate': saveEstimate(el); break;
+    case 'ts-from': timeView().from = el.value; render(); break;
+    case 'ts-to': timeView().to = el.value; render(); break;
     case 'draft-due': overlay.draft.due_date = el.value; break;
     case 'toggle': setSetting(el.dataset.k, el.checked); break;
     case 'share-done': overlay.draft.done = el.checked; break;
@@ -2109,6 +2131,536 @@ document.addEventListener('focusout', (e) => {
     setTimeout(() => { if (!$('#panel').contains(document.activeElement)) { editingNotes = false; renderPanel(); } }, 120);
   }
 });
+
+/* ================= Time tracking ================= */
+
+// Time entries live on the server (`time` in the state). One timer runs at a time: an entry with no
+// end. Lengths read like the core's: `1h 30m`, `90m`, `1:30`, `1.5h`.
+const fmtMin = (m) => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h}h ${r}m` : `${h}h`) : `${r}m`; };
+const entryMinutes = (e, now = Date.now()) => Math.floor((Math.max(e.ended_at ?? now, e.started_at) - e.started_at + 30000) / 60000);
+const clockOf = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const hms = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+const LONG_TIMER_MINUTES = 4 * 60;
+
+// Same rules as `parse_minutes` in core/src/time.rs.
+function parseMinutes(text) {
+  const bad = () => new Error(`'${text.trim()}' is not a length of time like 1h 30m, 90m, or 1:30.`);
+  const clean = text.trim().toLowerCase();
+  if (!clean) throw bad();
+  const colon = clean.indexOf(':');
+  if (colon >= 0) {
+    const h = clean.slice(0, colon).trim(), m = clean.slice(colon + 1).trim();
+    if (!/^\d+$/.test(h) || !/^\d+$/.test(m) || Number(m) >= 60) throw bad();
+    return Number(h) * 60 + Number(m);
+  }
+  const parts = [];
+  let number = '', unit = '';
+  for (const c of clean + ' ') {
+    if (/[0-9.]/.test(c)) { if (unit) { parts.push([number, unit]); number = ''; unit = ''; } number += c; }
+    else if (/\p{L}/u.test(c)) unit += c;
+    else if (!(/\s/.test(c) || c === ',')) throw bad();
+  }
+  if (number || unit) parts.push([number, unit]);
+  let total = 0;
+  parts.forEach(([n, u], i) => {
+    if (!/^(\d+\.?\d*|\.\d+)$/.test(n)) throw bad();
+    const factor = ['h', 'hr', 'hrs', 'hour', 'hours'].includes(u) ? 60 : ['m', 'min', 'mins', 'minute', 'minutes'].includes(u) ? 1 : u === '' && i === parts.length - 1 ? 1 : null;
+    if (factor == null) throw bad();
+    total += Number(n) * factor;
+  });
+  return Math.round(total);
+}
+
+function indexTime() {
+  I.timeByTask = new Map();
+  for (const e of D.time || []) {
+    if (!I.timeByTask.has(e.task_id)) I.timeByTask.set(e.task_id, []);
+    I.timeByTask.get(e.task_id).push(e);
+  }
+  for (const list of I.timeByTask.values()) list.sort((a, b) => b.started_at - a.started_at);
+  I.running = (D.time || []).find((e) => e.ended_at == null && I.task.has(e.task_id)) || null;
+}
+const entriesOf = (id) => I.timeByTask?.get(id) || [];
+const minutesOf = (id, now = Date.now()) => entriesOf(id).reduce((n, e) => n + entryMinutes(e, now), 0);
+// Minutes of the work item's finished entries: a running timer adds to these as it ticks.
+const doneMinutesOf = (id) => entriesOf(id).filter((e) => e.ended_at != null).reduce((n, e) => n + entryMinutes(e), 0);
+const isTiming = (id) => I.running?.task_id === id;
+
+function timeChip(t) {
+  const minutes = minutesOf(t.id), est = t.estimate_minutes;
+  if (!minutes && !est && !isTiming(t.id)) return '';
+  const over = est && minutes > est;
+  const running = isTiming(t.id);
+  const text = running ? `<span data-tick="${I.running.started_at}" data-base="${doneMinutesOf(t.id)}" data-est="${est || ''}">${fmtMin(minutes)}${est ? ` / ${fmtMin(est)}` : ''}</span>` : `<span>${fmtMin(minutes)}${est ? ` / ${fmtMin(est)}` : ''}</span>`;
+  return `<span class="chip ${running ? 'timing' : ''} ${over ? 'overdue' : ''}" title="${running ? 'Timer running' : 'Time logged'}${est ? ` of an estimate of ${fmtMin(est)}` : ''}">${ic(running ? 'timer' : 'clock', 's11')}${text}</span>`;
+}
+
+function setRunningLocally(taskId) {
+  const now = Date.now();
+  D.time = (D.time || []).map((e) => (e.ended_at == null ? { ...e, ended_at: now } : e));
+  if (taskId) D.time.push({ id: `local-${now}`, task_id: taskId, started_at: now, ended_at: null, note: '' });
+  indexTime();
+}
+async function startTimer(id) {
+  const t = I.task.get(id);
+  if (!t) return;
+  setRunningLocally(id);
+  render();
+  if (await api('start_timer', { task_id: id }).catch(() => null)) toast(`Timer started on ${ref(t)}`);
+  load();
+}
+async function stopTimer() {
+  const running = I.running;
+  if (!running) return;
+  setRunningLocally(null);
+  render();
+  const stopped = await api('stop_timer').catch(() => null);
+  if (stopped) toast(`Stopped: ${fmtMin(entryMinutes(stopped))} on ${ref(I.task.get(stopped.task_id) || { project_id: '', number: '' })}`);
+  load();
+}
+const toggleTimer = (id) => (isTiming(id) ? stopTimer() : startTimer(id));
+
+// The running timer counts up every second without a full render; a long one asks once.
+let warnedTimer = null;
+setInterval(() => {
+  if (!D || !I.running) return;
+  const now = Date.now();
+  for (const el of $$('[data-tick]')) {
+    const since = Number(el.dataset.tick);
+    if (el.dataset.clock !== undefined) { el.textContent = hms(now - since); continue; }
+    const minutes = Number(el.dataset.base || 0) + entryMinutes({ started_at: since, ended_at: null }, now);
+    el.textContent = `${fmtMin(minutes)}${el.dataset.est ? ` / ${fmtMin(Number(el.dataset.est))}` : ''}`;
+  }
+  const r = I.running;
+  if (entryMinutes(r, now) >= LONG_TIMER_MINUTES && warnedTimer !== r.id) {
+    warnedTimer = r.id;
+    const t = I.task.get(r.task_id);
+    toast(`The timer on ${t ? ref(t) : 'a work item'} has run ${fmtMin(entryMinutes(r, now))}. Still on it?`);
+    if (window.Notification?.permission === 'granted') new Notification('Still working?', { body: `The timer on ${t ? `${ref(t)} ${t.title}` : 'a work item'} has run ${fmtMin(entryMinutes(r, now))}.` });
+  }
+}, 1000);
+
+function timerRowHTML() {
+  const r = I.running;
+  const t = r && I.task.get(r.task_id);
+  if (!t) return '';
+  return `<div class="row timer-row" title="Timer running on ${esc(ref(t))}">${ic('timer')}<button class="label" data-act="task" data-id="${t.id}"><b>${esc(ref(t))}</b> ${esc(t.title)}</button><span class="clock" data-tick="${r.started_at}" data-clock>${hms(Date.now() - r.started_at)}</span><button class="btn bare round small" data-act="timer-stop" title="Stop the timer">${ic('square', 's11')}</button></div>`;
+}
+
+// The panel's time section: estimate, total, timer, and the log.
+function panelTimeProps(t) {
+  const minutes = minutesOf(t.id), est = t.estimate_minutes, running = isTiming(t.id);
+  const total = running ? `<span data-tick="${I.running.started_at}" data-base="${doneMinutesOf(t.id)}" data-est="${est || ''}">${fmtMin(minutes)}${est ? ` / ${fmtMin(est)}` : ''}</span>` : `${minutes || est ? `${fmtMin(minutes)}${est ? ` / ${fmtMin(est)}` : ''}` : 'None yet'}`;
+  return `
+      <span class="k">Estimate</span><input class="prop est-input ${est ? '' : 'placeholder'}" data-change="estimate" data-keep="estimate" value="${est ? fmtMin(est) : ''}" placeholder="None (like 2h 30m)" aria-label="Estimate">
+      <span class="k">Time</span><span class="time-prop"><span class="${minutes || est ? '' : 'placeholder'}">${total}</span><button class="btn small ${running ? 'primary' : ''}" data-act="timer-toggle">${ic(running ? 'square' : 'play', 's11')}${running ? 'Stop' : 'Start'}</button></span>
+      ${est ? `<span></span><div class="progress time-progress ${minutes > est ? 'over' : ''}"><i style="width:${Math.min(100, (100 * minutes) / est)}%"></i></div>` : ''}`;
+}
+function panelTimeLog(t) {
+  const rows = entriesOf(t.id).map((e) => `<div class="log-row ${e.ended_at == null ? 'running' : ''}">
+      <span class="d">${shortDay(dayString(new Date(e.started_at)))}</span><span class="c">${clockOf(e.started_at)} – ${e.ended_at == null ? 'now' : clockOf(e.ended_at)}</span>
+      <b>${e.ended_at == null ? `<span data-tick="${e.started_at}" data-base="0">${fmtMin(entryMinutes(e))}</span>` : fmtMin(entryMinutes(e))}</b><span class="n" title="${esc(e.note)}">${esc(e.note)}</span>
+      ${e.ended_at == null ? '' : `<button class="btn bare round small" data-act="time-delete" data-id="${e.id}" title="Delete this entry">${ic('x', 's11')}</button>`}</div>`).join('');
+  return `<div class="formlabel" style="margin:18px 0 6px">Time log</div>
+    <div class="log-form"><input class="field" data-input="log" data-k="length" id="log-length" value="${esc(logDraft(t.id).length)}" placeholder="1h 30m" aria-label="Length"><input class="field" type="date" data-input="log" data-k="day" id="log-day" value="${esc(logDraft(t.id).day)}" max="${today()}" aria-label="Day"><input class="field" data-input="log" data-k="note" id="log-note" value="${esc(logDraft(t.id).note)}" placeholder="Note" aria-label="Note"><button class="btn" data-act="time-log">Log</button></div>
+    <div class="log">${rows || '<div class="log-empty">No time logged. Start the timer, or log time you spent.</div>'}</div>`;
+}
+// What's typed in the log form, kept while the panel redraws.
+let logDrafts = { id: null };
+function logDraft(id) {
+  if (logDrafts.id !== id) logDrafts = { id, length: '', day: today(), note: '' };
+  return logDrafts;
+}
+async function logTime() {
+  const t = I.task.get(view.task);
+  const lengthEl = $('#log-length'), dayEl = $('#log-day'), noteEl = $('#log-note');
+  if (!t || !lengthEl) return;
+  let minutes;
+  try { minutes = parseMinutes(lengthEl.value); } catch (e) { toast(e.message, true); lengthEl.focus(); return; }
+  if (minutes <= 0) { toast('Log a length longer than 0 minutes.', true); return; }
+  const day = dayEl.value || today();
+  // Today's time ends now; an earlier day's starts at 09:00.
+  let started, ended;
+  if (day >= today()) { ended = Date.now(); started = ended - minutes * 60000; }
+  else { const d = parseDay(day); d.setHours(9, 0, 0, 0); started = d.getTime(); ended = started + minutes * 60000; }
+  const saved = await api('save_time_entry', { entry: { id: '', task_id: t.id, started_at: started, ended_at: ended, note: noteEl.value.trim() } }).catch(() => null);
+  if (!saved) return;
+  lengthEl.value = ''; noteEl.value = '';
+  logDrafts = { id: null };
+  toast(`Logged ${fmtMin(minutes)} on ${ref(t)}`);
+  load();
+}
+async function deleteTimeEntry(id) {
+  const e = (D.time || []).find((x) => x.id === id);
+  if (!e || !(await confirmDelete('Delete this time entry?', `${fmtMin(entryMinutes(e))} on ${shortDay(dayString(new Date(e.started_at)))} goes for good.`))) return;
+  D.time = D.time.filter((x) => x.id !== id);
+  indexTime();
+  render();
+  await api('delete_time_entry', { id }).catch(() => null);
+  load();
+}
+function saveEstimate(el) {
+  const t = I.task.get(view.task);
+  if (!t) return;
+  const text = el.value.trim();
+  let minutes = null;
+  if (text) {
+    try { minutes = parseMinutes(text); } catch (e) { toast(e.message, true); el.value = t.estimate_minutes ? fmtMin(t.estimate_minutes) : ''; return; }
+    if (minutes <= 0) minutes = null;
+  }
+  if (minutes !== (t.estimate_minutes ?? null)) updateTask(t.id, { estimate_minutes: minutes });
+  else el.value = minutes ? fmtMin(minutes) : '';
+}
+
+/* ---------- Time page: the project's timesheet ---------- */
+
+const TS_RANGES = [['today', 'Today'], ['this_week', 'This week'], ['last_week', 'Last week'], ['this_month', 'This month'], ['last_month', 'Last month'], ['all', 'All'], ['custom', 'Custom']];
+const timeView = () => (view.time ||= { range: 'this_week', group: 'task', from: '', to: '' });
+// The range's first and last day, both included; empty for no limit. Weeks start on Monday.
+function timeSpan(v = timeView()) {
+  const t = parseDay(today());
+  const monday = dayAdd(today(), -((t.getDay() + 6) % 7));
+  const first = new Date(t.getFullYear(), t.getMonth(), 1);
+  switch (v.range) {
+    case 'today': return [today(), today()];
+    case 'this_week': return [monday, dayAdd(monday, 6)];
+    case 'last_week': return [dayAdd(monday, -7), dayAdd(monday, -1)];
+    case 'this_month': return [dayString(first), dayString(new Date(t.getFullYear(), t.getMonth() + 1, 0))];
+    case 'last_month': return [dayString(new Date(t.getFullYear(), t.getMonth() - 1, 1)), dayString(new Date(t.getFullYear(), t.getMonth(), 0))];
+    case 'custom': return [v.from, v.to];
+    default: return ['', ''];
+  }
+}
+function spanText([from, to]) {
+  if (!from && !to) return 'All time';
+  if (from === to) return shortDay(from);
+  return `${from ? shortDay(from) : 'The start'} – ${to ? shortDay(to) : 'now'}`;
+}
+function timesheetEntries(pid, [from, to]) {
+  return (D.time || []).filter((e) => {
+    const t = I.task.get(e.task_id);
+    if (!t || t.project_id !== pid) return false;
+    const day = dayString(new Date(e.started_at));
+    return (!from || day >= from) && (!to || day <= to);
+  }).sort((a, b) => a.started_at - b.started_at);
+}
+function timeHTML(p) {
+  const v = timeView(), span = timeSpan(v);
+  const entries = timesheetEntries(p.id, span);
+  const total = entries.reduce((n, e) => n + entryMinutes(e), 0);
+  const seg = (act, options, value) => `<div class="seg wrap">${options.map(([k, label]) => `<button class="${value === k ? 'on' : ''}" data-act="${act}" data-v="${k}">${label}</button>`).join('')}</div>`;
+  const entryRow = (e, withRef) => {
+    const t = I.task.get(e.task_id);
+    return `<div class="log-row ${e.ended_at == null ? 'running' : ''}"><span class="d">${shortDay(dayString(new Date(e.started_at)))}</span><span class="c">${clockOf(e.started_at)} – ${e.ended_at == null ? 'now' : clockOf(e.ended_at)}</span><b>${fmtMin(entryMinutes(e))}</b>
+      ${withRef ? `<button class="ts-ref" data-act="task" data-id="${t.id}">${esc(ref(t))} ${esc(t.title)}</button>` : ''}<span class="n" title="${esc(e.note)}">${esc(e.note)}</span>
+      ${e.ended_at == null ? '' : `<button class="btn bare round small" data-act="time-delete" data-id="${e.id}" title="Delete this entry">${ic('x', 's11')}</button>`}</div>`;
+  };
+  const sum = (list) => list.reduce((n, e) => n + entryMinutes(e), 0);
+  let groups = '';
+  if (v.group === 'module') {
+    const keys = [...new Set(entries.map((e) => I.task.get(e.task_id).module_id || ''))];
+    const order = modulesOf(p.id).map((m) => m.id);
+    keys.sort((a, b) => (a === '' ? 1 : b === '' ? -1 : order.indexOf(a) - order.indexOf(b)));
+    groups = keys.map((k) => {
+      const list = entries.filter((e) => (I.task.get(e.task_id).module_id || '') === k);
+      const name = k ? I.module.get(k)?.name || 'Module' : 'No module';
+      return `<div class="ts-group"><div class="ts-head">${ic(k ? 'package' : 'ban', 's13')}<span class="t">${esc(name)}</span><span class="m">${fmtMin(sum(list))}</span></div>${list.map((e) => entryRow(e, true)).join('')}</div>`;
+    }).join('');
+  } else {
+    const ids = [...new Set(entries.map((e) => e.task_id))];
+    groups = ids.map((id) => {
+      const t = I.task.get(id), list = entries.filter((e) => e.task_id === id);
+      return `<div class="ts-group"><div class="ts-head">${kindIcon(t.kind)}<button class="t" data-act="task" data-id="${t.id}"><span class="ref">${esc(ref(t))}</span> ${esc(t.title)}</button><span class="m">${fmtMin(sum(list))}${t.estimate_minutes ? ` of ${fmtMin(t.estimate_minutes)}` : ''}</span></div>${list.map((e) => entryRow(e, false)).join('')}</div>`;
+    }).join('');
+  }
+  const has = entries.length > 0;
+  return pageHead(`Timesheet`, `
+      <button class="btn" data-act="ts-copy" ${has ? '' : 'disabled'}>${ic('copy', 's13')}Copy</button>
+      <button class="btn" data-act="ts-save" data-v="markdown" ${has ? '' : 'disabled'}>${ic('file-text', 's13')}Markdown</button>
+      <button class="btn primary" data-act="ts-save" data-v="csv" ${has ? '' : 'disabled'}>${ic('download', 's13')}CSV</button>`) +
+    `<div class="content" data-scroll="time-${p.id}"><div class="home timesheet">
+      <p class="sub">${spanText(span)} · ${fmtMin(total)}${entries.length ? ` in ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}` : ''}</p>
+      <div class="ts-controls">${seg('ts-range', TS_RANGES, v.range)}${seg('ts-group', [['task', 'By work item'], ['module', 'By module']], v.group)}</div>
+      ${v.range === 'custom' ? `<div class="md-dates ts-dates"><input type="date" class="field" value="${esc(v.from)}" data-change="ts-from" aria-label="From"><span>–</span><input type="date" class="field" value="${esc(v.to)}" data-change="ts-to" aria-label="To"></div>` : ''}
+      ${has ? `<div class="box ts-box">${groups}</div>` : emptyState('clock', 'No time in this range', 'Start a timer from a work item’s panel, or log time you spent there.')}
+    </div></div>`;
+}
+async function timesheetText(format) {
+  const v = timeView(), [from, to] = timeSpan(v);
+  const options = { from, to, range: '', today: today(), group_by: v.group, format, utc_offset_minutes: -new Date().getTimezoneOffset(), module_ids: [] };
+  const answer = await api('timesheet', { project_id: view.project, options }).catch(() => null);
+  return answer?.text ?? null;
+}
+function download(name, text, type) {
+  const blob = text instanceof Blob ? text : new Blob([text], { type });
+  const file = new File([blob], name, { type: blob.type || type });
+  if (phone() && navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file] }).catch(() => {}); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const fileSafe = (s) => s.replace(/[\\/:*?"<>|]/g, '').trim() || 'OpenBoard';
+
+/* ---------- Calendar ---------- */
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const calMonth = () => view.calMonth || today().slice(0, 7);
+function shiftMonth(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+const monthTitle = (month) => { const [y, m] = month.split('-').map(Number); return `${MONTH_NAMES[m - 1]} ${y}`; };
+// The work items the calendar shows: one project's, or every active project's.
+function calendarTasks(pid) {
+  const list = pid ? tasksOf(pid) : D.tasks.filter((t) => I.project.get(t.project_id) && !I.project.get(t.project_id).archived);
+  return list.filter((t) => settings.calendarDone !== false || t.status !== 'done');
+}
+function calItem(t, all) {
+  const p = I.project.get(t.project_id);
+  const color = all ? tokenVar(p?.color) : tokenVar(KIND_COLOR[t.kind]);
+  return `<div class="cal-item ${t.status === 'done' ? 'done' : ''} ${view.task === t.id ? 'on' : ''} ${isTiming(t.id) ? 'timing' : ''}" data-act="task" data-id="${t.id}" data-task="${t.id}" style="--c:${color}" title="${esc(ref(t))} ${esc(t.title)}${all && p ? ` · ${esc(p.name)}` : ''}">
+    <span class="bar"></span>${settings.showTaskID ? `<span class="ref">${esc(ref(t))}</span>` : ''}<span class="t">${esc(t.title)}</span>${t.status === 'done' ? ic('check', 's11') : isTiming(t.id) ? ic('timer', 's11') : ''}</div>`;
+}
+function calendarHTML(pid) {
+  const all = !pid;
+  const month = calMonth();
+  const [y, m] = month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const start = dayAdd(dayString(first), -((first.getDay() + 6) % 7));
+  const daysIn = new Date(y, m, 0).getDate();
+  const weeks = Math.ceil(((first.getDay() + 6) % 7 + daysIn) / 7);
+  const tasks = calendarTasks(pid);
+  const byDay = new Map();
+  for (const t of tasks) if (isDay(t.due_date)) { if (!byDay.has(t.due_date)) byDay.set(t.due_date, []); byDay.get(t.due_date).push(t); }
+  const rank = (a, b) => (a.status === 'done') - (b.status === 'done') || PRIO_RANK[b.priority] - PRIO_RANK[a.priority] || a.created_at - b.created_at;
+  const cells = [];
+  for (let i = 0; i < weeks * 7; i++) {
+    const day = dayAdd(start, i);
+    const items = (byDay.get(day) || []).sort(rank);
+    const outside = day.slice(0, 7) !== month;
+    const isToday = day === today();
+    const late = !outside && day < today() && items.some((t) => t.status !== 'done');
+    cells.push(`<div class="cal-day ${outside ? 'out' : ''} ${isToday ? 'today' : ''} ${i % 7 >= 5 ? 'weekend' : ''}" data-drop-day="${day}">
+      <div class="num ${late ? 'late' : ''}"><span>${Number(day.slice(8))}</span></div>
+      <div class="items">${items.map((t) => calItem(t, all)).join('')}</div></div>`);
+  }
+  const side = (title, key, list, hint) => `<div class="cal-list" data-drop-day="${key}"><div class="cal-list-head"><span>${title}</span><span class="n">${list.length || ''}</span></div>
+    <div class="items">${list.sort(rank).map((t) => calItem(t, all)).join('') || `<div class="cal-hint">${hint}</div>`}</div></div>`;
+  const tbd = tasks.filter((t) => t.due_date === TBD);
+  const undated = tasks.filter((t) => !t.due_date && t.status !== 'done');
+  const due = tasks.filter((t) => isDay(t.due_date) && t.due_date.slice(0, 7) === month);
+  const legend = all ? `<div class="cal-legend">${I.active.map((p) => `<span><i style="background:${tokenVar(p.color)}"></i>${esc(p.name)}</span>`).join('')}</div>` : '';
+  return pageHead(`${all ? `${ic('calendar', 's17')} ` : ''}${monthTitle(month)}`, `
+      <span class="cal-count desktop-only">${due.length ? `${plural(due.length, 'item')} due` : ''}</span>
+      <button class="btn ${settings.calendarDone !== false ? 'on-tint' : ''}" data-act="cal-done" title="Show done work items">${ic('circle-check-big', 's13')}<span class="desktop-only">Done items</span></button>
+      <button class="btn bare round" data-act="cal-shift" data-v="-1" title="Month before">${ic('chevron-left')}</button>
+      <button class="btn small" data-act="cal-shift" data-v="0" ${month === today().slice(0, 7) ? 'disabled' : ''}>Today</button>
+      <button class="btn bare round" data-act="cal-shift" data-v="1" title="Next month">${ic('chevron-right')}</button>
+      <button class="btn" data-act="cal-export" title="Export the month">${ic('download', 's13')}<span class="desktop-only">Export</span></button>`) +
+    `${legend}<div class="content cal-wrap" data-scroll="cal-${pid || 'all'}">
+      <div class="cal">
+        <div class="cal-grid" style="--weeks:${weeks}">${WEEKDAY_NAMES.map((w, i) => `<div class="cal-wd ${i >= 5 ? 'weekend' : ''}">${w}</div>`).join('')}${cells.join('')}</div>
+        <div class="cal-side">${side('TBD', TBD, tbd, 'Drop here: a date still to be decided.')}${side('No due date', 'none', undated, 'Drop here to clear the date.')}</div>
+      </div></div>`;
+}
+function setDueFromCalendar(id, key) {
+  const t = I.task.get(id);
+  if (!t) return;
+  const due = key === 'none' ? null : key;
+  if ((t.due_date || null) === due) return;
+  updateTask(id, { due_date: due });
+  toast(due === null ? `${ref(t)}: no due date` : due === TBD ? `${ref(t)}: due TBD` : `${ref(t)}: due ${shortDay(due)}`);
+}
+
+/* ---------- Calendar export ---------- */
+
+// The options are CalendarExportOptions (core/src/calendar_export.rs). PDF and PNG are the printable
+// page; the server sends each month as SVG.
+const CX_KINDS = [['pdf', 'PDF'], ['png', 'PNG'], ['grid', 'Markdown grid'], ['agenda', 'Agenda']];
+const CX_DEFAULTS = { kind: 'pdf', months: 1, include_done: true, tbd: true, undated: false, show_id: true, show_project: true, show_priority: false, show_time: false, empty_days: false, front_matter: false, landscape: true, paper: 'a4', project_ids: [] };
+function cxChoices() {
+  try { return { ...CX_DEFAULTS, ...JSON.parse(localStorage.getItem('openboard.calendarExport') || '{}') }; } catch { return { ...CX_DEFAULTS }; }
+}
+function openCalendarExport() {
+  const pid = view.page === 'calendar-all' ? null : view.project;
+  const o = cxChoices();
+  o.project_ids = pid ? [pid] : (o.project_ids || []).filter((id) => I.active.some((p) => p.id === id));
+  openOverlay('calexp', { pid, o, month: calMonth(), pages: null, text: null, error: null });
+  refreshCalendarExport();
+}
+let cxAsked = 0;
+function cxOptions(o = overlay.o) {
+  const format = o.kind === 'grid' ? 'grid' : o.kind === 'agenda' ? 'agenda' : 'page';
+  return { format, month: overlay.month, months: o.months, project_ids: o.project_ids, include_done: o.include_done, tbd: o.tbd, undated: o.undated, show_id: o.show_id, show_project: o.show_project, show_priority: o.show_priority, show_time: o.show_time, empty_days: o.empty_days, front_matter: o.front_matter, heading_level: 1, landscape: o.landscape, paper: o.paper, today: today() };
+}
+async function refreshCalendarExport() {
+  if (overlay?.kind !== 'calexp') return;
+  const o = overlay.o;
+  if (!overlay.pid) localStorage.setItem('openboard.calendarExport', JSON.stringify(o));
+  else localStorage.setItem('openboard.calendarExport', JSON.stringify({ ...o, project_ids: cxChoices().project_ids }));
+  const asked = ++cxAsked;
+  const answer = await api('calendar_export', { options: cxOptions() }).then((a) => ({ a })).catch((e) => ({ e }));
+  if (asked !== cxAsked || overlay?.kind !== 'calexp') return;
+  overlay.error = answer.e ? answer.e.message || 'The server can’t be reached.' : null;
+  const pages = answer.a?.pages || [];
+  const page = o.kind === 'pdf' || o.kind === 'png';
+  overlay.pages = page ? pages : null;
+  overlay.text = page ? null : pages[0] ?? '';
+  renderOverlay();
+}
+const svgURL = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+function calendarExportHTML() {
+  const o = overlay.o, c = overlay;
+  const seg = (act, options, value) => `<div class="seg wrap">${options.map(([v, label]) => `<button class="${String(value) === String(v) ? 'on' : ''}" data-act="${act}" data-v="${v}">${label}</button>`).join('')}</div>`;
+  const box = (k, label, checked) => `<label class="check"><input type="checkbox" ${checked ? 'checked' : ''} data-change="cx-option" data-k="${k}">${esc(label)}</label>`;
+  const page = o.kind === 'pdf' || o.kind === 'png';
+  const markdown = !page;
+  const all = !c.pid;
+  const picked = (id) => !o.project_ids.length || o.project_ids.includes(id);
+  const projects = all ? `<div class="settings-group"><div class="formline acc-form"><span>Projects</span><div class="checks">${I.active.map((p) => `<label class="check"><input type="checkbox" ${picked(p.id) ? 'checked' : ''} data-change="cx-project" data-k="${p.id}">${esc(p.name)}</label>`).join('')}</div></div></div>` : '';
+  const months = o.months > 1 ? `${monthTitle(c.month)} – ${monthTitle(shiftMonth(c.month, o.months - 1))}` : monthTitle(c.month);
+  const preview = c.error ? `<p class="hint" style="color:var(--red)">${esc(c.error)}</p>`
+    : page ? (c.pages == null ? '<p class="hint">Loading…</p>' : `<div class="cx-pages">${c.pages.map((svg) => `<img class="cx-page" src="${svgURL(svg)}" alt="">`).join('')}</div>`)
+    : c.text == null ? '<p class="hint">Loading…</p>' : `<pre class="md-text">${esc(c.text)}</pre>`;
+  const ext = o.kind === 'pdf' ? 'PDF' : o.kind === 'png' ? (c.pages?.length > 1 ? `${c.pages.length} PNGs` : 'PNG') : '.md';
+  return `<div class="sheet md-sheet" role="dialog" aria-label="Export the calendar">
+    <div class="sheet-head">${ic('calendar')}<h2>Export the calendar · ${esc(months)}</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="md-columns">
+      <div class="sheet-body md-options">
+        <div class="settings-group">
+          <div class="formline md-line"><span class="k">Format</span>${seg('cx-kind', CX_KINDS, o.kind)}</div>
+          <div class="formline md-line"><span class="k">Months</span>${seg('cx-months', [[1, '1 month'], [2, '2 months'], [3, '3 months'], [6, '6 months']], o.months)}</div>
+          ${page ? `<div class="formline md-line"><span class="k">Page</span><span class="cx-row">${seg('cx-orient', [['landscape', 'Landscape'], ['portrait', 'Portrait']], o.landscape ? 'landscape' : 'portrait')}${seg('cx-paper', [['a4', 'A4'], ['letter', 'Letter']], o.paper)}</span></div>` : ''}
+        </div>
+        ${projects}
+        <div class="settings-group"><div class="formline acc-form"><span>Include</span><div class="checks">
+          ${box('include_done', 'Done items', o.include_done)}${box('tbd', 'TBD list', o.tbd)}${box('undated', 'No due date list', o.undated)}
+          ${o.kind === 'agenda' ? box('empty_days', 'Days with nothing due', o.empty_days) : ''}${markdown ? box('front_matter', 'Front matter (Obsidian)', o.front_matter) : ''}</div></div></div>
+        <div class="settings-group"><div class="formline acc-form"><span>Each work item shows</span><div class="checks">
+          ${box('show_id', 'ID', o.show_id)}${all ? box('show_project', page ? 'Project color' : 'Project name', o.show_project) : ''}${box('show_priority', 'Priority', o.show_priority)}${box('show_time', 'Time logged', o.show_time)}</div></div></div>
+        <p class="hint">${page ? 'The PDF opens your browser’s print dialog: choose Save as PDF. Each month is one page.' : 'Markdown for Obsidian or any notes app.'}</p>
+      </div>
+      <div class="md-preview-col">
+        <div class="md-preview-head"><span class="settings-title" style="margin:0">Preview</span><span class="grow"></span>${c.text != null ? `<span class="hint">${c.text.split('\n').length} lines</span>` : ''}</div>
+        <div class="md-preview ${page ? 'cx-preview' : ''}">${preview}</div>
+      </div>
+    </div>
+    <div class="sheet-foot">${markdown ? `<button class="btn" data-act="cx-copy" ${c.text == null ? 'disabled' : ''}>${ic('copy', 's13')}Copy</button>` : ''}<span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="cx-save" ${(page ? c.pages?.length : c.text != null) ? '' : 'disabled'}>${ic('download', 's13')}Save ${ext}</button></div>
+  </div>`;
+}
+// A page's size in points, from its view box.
+function svgPoints(svg) {
+  const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+  return box ? [Number(box[1]), Number(box[2])] : [842, 595];
+}
+function svgImage(svg) {
+  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error('The page couldn’t be drawn.')); img.src = svgURL(svg); });
+}
+// PNG at print resolution (200 dpi), like the desktop app.
+async function svgPNG(svg) {
+  const [w, h] = svgPoints(svg);
+  const scale = 200 / 72;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(await svgImage(svg), 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+// The PDF: the pages in a print window sized to the paper; the browser saves it as PDF.
+function printPages(pages, title) {
+  const [w, h] = svgPoints(pages[0]);
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  doc.open();
+  doc.write(`<!DOCTYPE html><html><head><title>${esc(title)}</title><style>@page { size: ${w}pt ${h}pt; margin: 0 } html, body { margin: 0 } img { display: block; width: ${w}pt; height: ${h}pt; page-break-after: always; break-after: page } img:last-child { page-break-after: auto; break-after: auto }</style></head><body>${pages.map((svg) => `<img src="${svgURL(svg)}">`).join('')}</body></html>`);
+  doc.close();
+  const images = [...doc.images];
+  Promise.all(images.map((img) => (img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })))).then(() => {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    setTimeout(() => frame.remove(), 60000);
+  });
+}
+const calendarExportActions = {
+  'cx-kind': (el) => { overlay.o.kind = el.dataset.v; overlay.pages = null; overlay.text = null; renderOverlay(); refreshCalendarExport(); },
+  'cx-months': (el) => { overlay.o.months = Number(el.dataset.v); refreshCalendarExport(); },
+  'cx-orient': (el) => { overlay.o.landscape = el.dataset.v === 'landscape'; refreshCalendarExport(); },
+  'cx-paper': (el) => { overlay.o.paper = el.dataset.v; refreshCalendarExport(); },
+  'cx-copy': async () => {
+    try { await navigator.clipboard.writeText(overlay.text); toast('Copied the calendar as Markdown'); } catch { toast('The browser didn’t allow copying. Save it instead.', true); }
+  },
+  'cx-save': async () => {
+    const c = overlay, o = c.o;
+    const scope = c.pid ? I.project.get(c.pid)?.name || 'Calendar' : 'Calendar';
+    const stem = fileSafe(`${scope} ${c.month}${o.months > 1 ? `+${o.months - 1}` : ''}`);
+    try {
+      if (o.kind === 'pdf') { printPages(c.pages, stem); return; }
+      if (o.kind === 'png') {
+        for (let i = 0; i < c.pages.length; i++) download(`${fileSafe(`${scope} ${shiftMonth(c.month, i)}`)}.png`, await svgPNG(c.pages[i]), 'image/png');
+        toast(c.pages.length > 1 ? `Saved ${c.pages.length} PNGs` : 'Saved the PNG');
+        closeOverlay();
+        return;
+      }
+      download(`${stem}${o.kind === 'agenda' ? ' agenda' : ''}.md`, c.text, 'text/markdown');
+      closeOverlay();
+    } catch (e) { toast(e.message || 'That didn’t work.', true); }
+  },
+};
+function calendarExportChange(el) {
+  const o = overlay.o;
+  switch (el.dataset.change) {
+    case 'cx-option': o[el.dataset.k] = el.checked; break;
+    case 'cx-project': {
+      const all = I.active.map((p) => p.id);
+      let picked = o.project_ids.length ? [...o.project_ids] : all;
+      picked = el.checked ? [...new Set([...picked, el.dataset.k])] : picked.filter((id) => id !== el.dataset.k);
+      if (!picked.length) { el.checked = true; toast('Keep at least one project.', true); return true; }
+      o.project_ids = all.every((id) => picked.includes(id)) ? [] : picked;
+      break;
+    }
+    default: return false;
+  }
+  refreshCalendarExport();
+  return true;
+}
+
+const timeActions = {
+  'timer-toggle': () => toggleTimer(view.task),
+  'timer-stop': () => stopTimer(),
+  'time-log': () => logTime(),
+  'time-delete': (el) => deleteTimeEntry(el.dataset.id),
+  'ts-range': (el) => {
+    const v = timeView();
+    if (el.dataset.v === 'custom' && v.range !== 'custom') { const [from, to] = timeSpan(v); v.from = from || dayAdd(today(), -6); v.to = to || today(); }
+    v.range = el.dataset.v; render();
+  },
+  'ts-group': (el) => { timeView().group = el.dataset.v; render(); },
+  'ts-copy': async () => {
+    const text = await timesheetText('markdown');
+    if (text == null) return;
+    try { await navigator.clipboard.writeText(text); toast('Timesheet copied'); } catch { toast('The browser didn’t allow copying. Save it instead.', true); }
+  },
+  'ts-save': async (el) => {
+    const csv = el.dataset.v === 'csv';
+    const text = await timesheetText(csv ? 'csv' : 'markdown');
+    if (text == null) return;
+    const [from, to] = timeSpan();
+    const span = from && to ? (from === to ? from : `${from} to ${to}`) : 'all time';
+    download(`${fileSafe(`${project()?.name || 'Project'} timesheet ${span}`)}.${csv ? 'csv' : 'md'}`, text, csv ? 'text/csv' : 'text/markdown');
+  },
+  'cal-shift': (el) => { const v = Number(el.dataset.v); view.calMonth = v === 0 ? today().slice(0, 7) : shiftMonth(calMonth(), v); render(); },
+  'cal-done': () => setSetting('calendarDone', settings.calendarDone === false),
+  'cal-export': () => openCalendarExport(),
+  ...calendarExportActions,
+};
+Object.assign(A, timeActions);
 
 /* ================= Today ================= */
 
@@ -2333,7 +2885,7 @@ async function restoreStep(step) {
     if (!current) await api('restore_task', { id: s.id });
     const want = s.task;
     const fields = {};
-    for (const k of ['title', 'notes', 'kind', 'priority', 'due_date', 'module_id']) if (!current || JSON.stringify(current[k]) !== JSON.stringify(want[k])) fields[k] = want[k];
+    for (const k of ['title', 'notes', 'kind', 'priority', 'due_date', 'module_id', 'estimate_minutes']) if (!current || JSON.stringify(current[k]) !== JSON.stringify(want[k])) fields[k] = want[k];
     if (!current || [...current.label_ids].sort().join() !== [...want.label_ids].sort().join()) fields.label_ids = want.label_ids;
     if (Object.keys(fields).length) await api('update_task', { id: s.id, ...fields });
     const now = current && snapTask(s.id);
@@ -2392,6 +2944,8 @@ document.addEventListener('keydown', (e) => {
   if (overlay?.kind === 'ask' && e.key === 'Enter' && !(overlay.multiline && !mod)) { e.preventDefault(); return askOK(); }
   if (overlay?.kind === 'project' && e.key === 'Enter' && t.tagName === 'INPUT') { e.preventDefault(); return saveProject(); }
   if (t.dataset?.input === 'title' && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
+  if (t.dataset?.change === 'estimate' && e.key === 'Enter') { e.preventDefault(); t.blur(); return; }
+  if (['log-length', 'log-day', 'log-note'].includes(t.id) && e.key === 'Enter') { e.preventDefault(); return logTime(); }
   if (t.dataset?.input === 'today-add' && e.key === 'Enter') { e.preventDefault(); const id = $('#today-results [data-act="today-plan"]')?.dataset.id; if (id) plan(id); return; }
   if (t.dataset?.input === 'today-add' && e.key === 'Escape') { view.todayQuery = ''; t.value = ''; patch($('#today-results'), ''); return; }
   if (mod && !inField && !overlay && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) { e.preventDefault(); return undo(e.key.toLowerCase() === 'y' || e.shiftKey); }
@@ -2428,7 +2982,7 @@ document.addEventListener('keydown', (e) => {
 let press = null, drag = null;
 
 document.addEventListener('pointerdown', (e) => {
-  const card = e.target.closest('.card[data-task]');
+  const card = e.target.closest('.card[data-task], .cal-item[data-task]');
   if (!card || e.button > 0 || e.target.closest('button, input, textarea, a')) return;
   press = { card, id: card.dataset.task, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', timer: 0 };
   if (press.touch) {
@@ -2451,11 +3005,25 @@ document.addEventListener('pointerup', (e) => {
 document.addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; if (drag) cancelDrag(); });
 // While dragging on a phone, the page must not scroll under the finger.
 document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
-document.addEventListener('contextmenu', (e) => { if (e.target.closest('.card') && (drag || press?.touch)) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.card, .cal-item') && (drag || press?.touch)) e.preventDefault(); });
 
 function startDrag(x, y) {
   const { card, id } = press;
   const rect = card.getBoundingClientRect();
+  if (card.classList.contains('cal-item')) {
+    // On the calendar a card goes to a day, or to the TBD and no-date lists.
+    const ghost = card.cloneNode(true);
+    ghost.classList.add('drag-ghost', 'cal-ghost');
+    Object.assign(ghost.style, { width: rect.width + 'px', left: rect.left + 'px', top: rect.top + 'px' });
+    document.body.append(ghost);
+    card.classList.add('dragging');
+    document.body.classList.add('dragging');
+    navigator.vibrate?.(8);
+    drag = { cal: true, id, card, ghost, dx: x - rect.left, dy: y - rect.top, x, y, target: null, raf: 0 };
+    press = null;
+    window.getSelection()?.removeAllRanges();
+    return;
+  }
   const ghost = card.cloneNode(true);
   ghost.classList.add('drag-ghost');
   ghost.style.width = rect.width + 'px';
@@ -2480,6 +3048,11 @@ function moveDrag(x, y) {
   drag.x = x; drag.y = y;
   drag.ghost.style.left = x - drag.dx + 'px';
   drag.ghost.style.top = y - drag.dy + 'px';
+  if (drag.cal) {
+    const target = document.elementFromPoint(x, y)?.closest('[data-drop-day]') || null;
+    if (target !== drag.target) { drag.target?.classList.remove('drop-target'); target?.classList.add('drop-target'); drag.target = target; }
+    return;
+  }
   let lane = document.elementFromPoint(x, y)?.closest('.lane');
   const tab = !lane && document.elementFromPoint(x, y)?.closest('.lane-tabs button');
   if (tab) lane = $$('.lane')[Number(tab.dataset.i)];
@@ -2514,7 +3087,8 @@ function autoScroll() {
 function finishDrag() {
   cancelAnimationFrame(drag.raf);
   drag.ghost.remove();
-  drag.gap.remove();
+  drag.gap?.remove();
+  drag.target?.classList.remove('drop-target');
   drag.card.classList.remove('dragging');
   drag.lane?.classList.remove('drop-target');
   document.body.classList.remove('dragging');
@@ -2525,6 +3099,14 @@ function finishDrag() {
 }
 
 function endDrag() {
+  if (drag.cal) {
+    const { id, target } = drag;
+    finishDrag();
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    if (target) setDueFromCalendar(id, target.dataset.dropDay); else render();
+    return;
+  }
   const { id, gap, lane } = drag;
   const laneId = gap.closest('.lane')?.dataset.lane || lane?.dataset.lane;
   // Where the gap sits among the visible cards, turned into a place in the whole lane (filters can hide some).
