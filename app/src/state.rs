@@ -69,6 +69,8 @@ pub struct State {
     pub history: crate::undo::History,
     /// The Today page and the reminders.
     pub today: crate::today::Today,
+    /// Offline changes that clash with the server's, waiting for the person to pick.
+    pub clashes: Vec<crate::offline::Clash>,
     // The open project's data, as last loaded.
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
@@ -224,6 +226,7 @@ impl State {
             markdown_custom: false,
             history: Default::default(),
             today: Default::default(),
+            clashes: Vec::new(),
             lanes: Vec::new(),
             labels: Vec::new(),
             modules: Vec::new(),
@@ -1142,7 +1145,9 @@ impl State {
                 format!("Connected to {url}. Changes show everywhere within a second.")
             }
             Some(url) => {
-                format!("Offline: showing the last copy from {url}. It reconnects by itself.")
+                format!(
+                    "Offline: showing the last copy from {url}. Changes to work items and plans wait here and go to the server when it's back; it reconnects by itself."
+                )
             }
             None => "Not connected. The app works on the data file on this computer.".to_string(),
         };
@@ -1154,6 +1159,7 @@ impl State {
     fn switch_store(&mut self, ui: &MainWindow, store: Store) {
         self.store = Arc::new(store);
         self.history.clear();
+        self.clashes.clear();
         self.forget_reminder_settings();
         self.destination = None;
         self.space = None;
@@ -1217,6 +1223,77 @@ impl State {
                 ),
             );
         }
+    }
+
+    // MARK: Offline changes
+
+    /// Sends what was changed offline, now that the server is back.
+    pub fn sync_offline(&mut self, ui: &MainWindow) {
+        let Store::Remote(remote) = &*self.store else { return };
+        match remote.sync() {
+            Ok(report) => {
+                // Items made offline have their real ids now; undo steps name the old ones.
+                self.history.clear();
+                self.selected_task = self.selected_task.take().filter(|id| !crate::offline::is_local(id));
+                let mut message = match report.sent {
+                    0 => "Back online.".to_string(),
+                    1 => "Back online: sent 1 change made offline.".to_string(),
+                    n => format!("Back online: sent {n} changes made offline."),
+                };
+                if !report.refused.is_empty() {
+                    message.push_str(&format!(
+                        " The server refused {}: {}",
+                        report.refused.len(),
+                        report.refused.join("; ")
+                    ));
+                }
+                Self::toast(ui, message);
+                self.clashes = report.clashes;
+                self.fill_clashes(ui);
+            }
+            Err(error) => eprintln!("openboard: sending offline changes: {error}"),
+        }
+    }
+
+    fn fill_clashes(&self, ui: &MainWindow) {
+        let items: Vec<crate::ClashItem> = self
+            .clashes
+            .iter()
+            .map(|c| crate::ClashItem {
+                name: c.name.as_str().into(),
+                field: match c.field.as_str() {
+                    "due_date" => "due date",
+                    "module_id" => "module",
+                    "kind" => "type",
+                    "lane" => "status",
+                    other => other,
+                }
+                .into(),
+                mine: c.mine_text.as_str().into(),
+                theirs: c.theirs_text.as_str().into(),
+            })
+            .collect();
+        ui.global::<App>().set_clashes(model(items));
+    }
+
+    pub fn resolve_clash(&mut self, ui: &MainWindow, index: usize, mine: bool) {
+        if index >= self.clashes.len() {
+            return;
+        }
+        let clash = self.clashes.remove(index);
+        if mine && let Store::Remote(remote) = &*self.store {
+            Self::attempt(ui, remote.keep_mine(&clash));
+        }
+        self.fill_clashes(ui);
+    }
+
+    pub fn resolve_all(&mut self, ui: &MainWindow, mine: bool) {
+        for clash in std::mem::take(&mut self.clashes) {
+            if mine && let Store::Remote(remote) = &*self.store {
+                Self::attempt(ui, remote.keep_mine(&clash));
+            }
+        }
+        self.fill_clashes(ui);
     }
 
     pub fn go_home(&mut self) {

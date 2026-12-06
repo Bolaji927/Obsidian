@@ -6,7 +6,8 @@
 //! has. For a server, reads come from a copy of the server's state that is fetched again whenever the
 //! server announces a change (server-sent events), and writes go to the server one action at a time.
 //! The last copy is kept on disk, so the app opens with your work items even when the server can't
-//! be reached; changes need the server.
+//! be reached. Changes to work items and day plans made then wait in an outbox and go to the server
+//! when it's back (`offline.rs`); other changes need the server.
 
 use std::io::BufRead;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -22,6 +23,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::offline::{self, Change, Clash, Outbox, Plan, SyncReport};
+use std::collections::HashMap;
+
 pub enum Store {
     Local(Arc<ProjectStore>),
     Remote(Box<Remote>),
@@ -30,6 +34,14 @@ pub enum Store {
 impl Store {
     pub fn is_remote(&self) -> bool {
         matches!(self, Store::Remote(_))
+    }
+
+    /// Changes waiting for the server.
+    pub fn waiting(&self) -> usize {
+        match self {
+            Store::Local(_) => 0,
+            Store::Remote(remote) => remote.waiting(),
+        }
     }
 
     /// Whether the server answered lately; always true for the local file.
@@ -97,7 +109,7 @@ impl Store {
         either!(self, s => s.modules(project_id), r => r.read(|d| sorted(&d.modules, |m| m.project_id == project_id, |m| m.sort_order)))
     }
     pub fn tasks(&self, project_id: String) -> Result<Vec<TaskItem>, CoreError> {
-        either!(self, s => s.tasks(project_id), r => r.read(|d| sorted(&d.tasks, |t| t.project_id == project_id, |t| t.sort_order)))
+        either!(self, s => s.tasks(project_id), r => r.read(|d| sorted(&d.tasks, |t| t.project_id == project_id && t.archived_at.is_none(), |t| t.sort_order)))
     }
     pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
         either!(self, s => s.pins(project_id), r => r.read(|d| sorted(&d.pins, |p| p.project_id == project_id, |p| p.sort_order)))
@@ -237,34 +249,83 @@ impl Store {
 
     // ---------- Tasks ----------
 
+    // Work items change offline too: see `Remote::write`.
     pub fn create_task(&self, lane_id: String, title: String, at_top: bool) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.create_task(lane_id, title, at_top), r => r.act("create_task", json!({ "lane_id": lane_id, "title": title, "at_top": at_top })))
+        either!(self, s => s.create_task(lane_id, title, at_top), r => r.write(
+            || r.act("create_task", json!({ "lane_id": lane_id, "title": title, "at_top": at_top })),
+            |_| Ok(Change::Create { local_id: offline::local_id(), lane_id: lane_id.clone(), title: title.clone(), at_top }),
+            |made| made.ok_or_else(|| CoreError::NotFound { id: lane_id.clone() }),
+        ))
     }
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         either!(self, s => s.update_task(task), r => {
             // Only the fields that changed, as the web app sends them.
             let saved = r.read(|d| d.tasks.iter().find(|t| t.id == task.id).cloned())?;
-            let changes = diff(&saved, &task, &["title", "notes", "kind", "priority", "due_date", "module_id"]);
+            let changes = diff(&saved, &task, &offline::FIELDS);
             if changes.is_empty() {
                 return Ok(task);
             }
-            r.act("update_task", with_id(&task.id, changes))
+            let base = saved.as_ref().map(|saved| {
+                let before = serde_json::to_value(saved).unwrap_or(Value::Null);
+                changes.keys().map(|k| (k.clone(), before.get(k).cloned().unwrap_or(Value::Null))).collect()
+            }).unwrap_or_default();
+            r.write(
+                || r.act("update_task", with_id(&task.id, changes.clone())),
+                |_| Ok(Change::Update { id: task.id.clone(), base, changes: changes.clone() }),
+                |item| item.ok_or_else(|| CoreError::NotFound { id: task.id.clone() }),
+            )
         })
     }
     pub fn set_task_labels(&self, task_id: String, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.set_task_labels(task_id, label_ids), r => r.act("set_task_labels", json!({ "id": task_id, "label_ids": label_ids })))
+        either!(self, s => s.set_task_labels(task_id, label_ids), r => r.write(
+            || r.act("set_task_labels", json!({ "id": task_id, "label_ids": label_ids })),
+            |copy| {
+                let base = copy.tasks.iter().find(|t| t.id == task_id).map(|t| t.label_ids.clone()).unwrap_or_default();
+                Ok(Change::Labels { id: task_id.clone(), base, label_ids: label_ids.clone() })
+            },
+            |item| item.ok_or_else(|| CoreError::NotFound { id: task_id.clone() }),
+        ))
     }
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.move_task(id, lane_id, index), r => r.act("move_task", json!({ "id": id, "lane_id": lane_id, "index": index })))
+        either!(self, s => s.move_task(id, lane_id, index), r => r.write(
+            || r.act("move_task", json!({ "id": id, "lane_id": lane_id, "index": index })),
+            |copy| {
+                let base_lane = copy.tasks.iter().find(|t| t.id == id).map(|t| t.lane_id.clone()).ok_or_else(|| CoreError::NotFound { id: id.clone() })?;
+                Ok(Change::Move { id: id.clone(), base_lane, lane_id: lane_id.clone(), index })
+            },
+            |item| item.ok_or_else(|| CoreError::NotFound { id: id.clone() }),
+        ))
     }
     pub fn set_task_status(&self, id: String, status: TaskStatus) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.set_task_status(id, status), r => r.act("set_task_status", json!({ "id": id, "status": status })))
+        either!(self, s => s.set_task_status(id, status), r => r.write(
+            || r.act("set_task_status", json!({ "id": id, "status": status })),
+            |copy| {
+                // Offline: the first lane of that status, on top.
+                let task = copy.tasks.iter().find(|t| t.id == id).ok_or_else(|| CoreError::NotFound { id: id.clone() })?;
+                let lane = sorted(&copy.lanes, |l| l.project_id == task.project_id && l.status == status, |l| l.sort_order)
+                    .into_iter().next().ok_or_else(|| failure("No lane has that status."))?;
+                Ok(Change::Move { id: id.clone(), base_lane: task.lane_id.clone(), lane_id: lane.id, index: 0 })
+            },
+            |item| item.ok_or_else(|| CoreError::NotFound { id: id.clone() }),
+        ))
     }
     pub fn archive_task(&self, id: String) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.archive_task(id), r => r.act("archive_task", json!({ "id": id })))
+        either!(self, s => s.archive_task(id), r => r.write(
+            || r.act("archive_task", json!({ "id": id })),
+            |_| Ok(Change::Archive { id: id.clone() }),
+            |item| item.ok_or_else(|| CoreError::NotFound { id: id.clone() }),
+        ))
     }
     pub fn restore_task(&self, id: String) -> Result<TaskItem, CoreError> {
-        either!(self, s => s.restore_task(id), r => r.act("restore_task", json!({ "id": id })))
+        either!(self, s => s.restore_task(id), r => r.write(
+            || r.act("restore_task", json!({ "id": id })),
+            |copy| match copy.tasks.iter().any(|t| t.id == id) {
+                // Only items archived offline are in our copy.
+                true => Ok(Change::Restore { id: id.clone() }),
+                false => Err(CoreError::Storage { message: "Offline: restoring this needs the server.".into() }),
+            },
+            |item| item.ok_or_else(|| CoreError::NotFound { id: id.clone() }),
+        ))
     }
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
         either!(self, s => s.delete_task(id), r => r.act_unit("delete_task", json!({ "id": id })))
@@ -282,19 +343,61 @@ impl Store {
         }))
     }
     pub fn plan_task(&self, day: String, task_id: String) -> Result<(), CoreError> {
-        either!(self, s => s.plan_task(day, task_id).map(|_| ()), r => r.act_unit("plan_task", json!({ "day": day, "task_id": task_id })))
+        either!(self, s => s.plan_task(day, task_id).map(|_| ()), r => r.write(
+            || r.act_unit("plan_task", json!({ "day": day, "task_id": task_id })),
+            |copy| {
+                let mut ids = offline::plan_ids(copy, &day);
+                if !ids.contains(&task_id) {
+                    ids.push(task_id.clone());
+                }
+                Ok(Change::SetPlan { day: day.clone(), task_ids: ids })
+            },
+            |_| Ok(()),
+        ))
     }
     pub fn unplan_task(&self, day: String, task_id: String) -> Result<(), CoreError> {
-        either!(self, s => s.unplan_task(day, task_id).map(|_| ()), r => r.act_unit("unplan_task", json!({ "day": day, "task_id": task_id })))
+        either!(self, s => s.unplan_task(day, task_id).map(|_| ()), r => r.write(
+            || r.act_unit("unplan_task", json!({ "day": day, "task_id": task_id })),
+            |copy| {
+                let ids = offline::plan_ids(copy, &day).into_iter().filter(|id| *id != task_id).collect();
+                Ok(Change::SetPlan { day: day.clone(), task_ids: ids })
+            },
+            |_| Ok(()),
+        ))
     }
     pub fn set_day_plan(&self, day: String, task_ids: Vec<String>) -> Result<(), CoreError> {
-        either!(self, s => s.set_day_plan(day, task_ids).map(|_| ()), r => r.act_unit("set_day_plan", json!({ "day": day, "task_ids": task_ids })))
+        either!(self, s => s.set_day_plan(day, task_ids).map(|_| ()), r => r.write(
+            || r.act_unit("set_day_plan", json!({ "day": day, "task_ids": task_ids })),
+            |_| Ok(Change::SetPlan { day: day.clone(), task_ids: task_ids.clone() }),
+            |_| Ok(()),
+        ))
     }
     pub fn move_open_plan(&self, from: String, to: String) -> Result<u32, CoreError> {
         either!(self, s => s.move_open_plan(from, to), r => {
-            let answer = r.call("move_open_plan", json!({ "from": from, "to": to }))?;
-            r.stale.store(true, Ordering::SeqCst);
-            Ok(answer["moved"].as_u64().unwrap_or_default() as u32)
+            if r.online.load(Ordering::Relaxed) && r.waiting() == 0 {
+                match r.call("move_open_plan", json!({ "from": from, "to": to })) {
+                    Ok(answer) => {
+                        r.stale.store(true, Ordering::SeqCst);
+                        return Ok(answer["moved"].as_u64().unwrap_or_default() as u32);
+                    }
+                    Err(CoreError::Storage { .. }) if !r.online.load(Ordering::Relaxed) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            // Offline: as two plan changes.
+            let (from_ids, to_ids, open) = r.read(|d| {
+                let open: Vec<String> = offline::plan_ids(d, &from)
+                    .into_iter()
+                    .filter(|id| d.tasks.iter().any(|t| t.id == *id && t.status != TaskStatus::Done && t.archived_at.is_none()))
+                    .collect();
+                (offline::plan_ids(d, &from), offline::plan_ids(d, &to), open)
+            })?;
+            let mut target = to_ids;
+            target.extend(open.iter().filter(|id| !target.contains(id)).cloned().collect::<Vec<_>>());
+            let remaining = from_ids.into_iter().filter(|id| !open.contains(id)).collect();
+            self.set_day_plan(to, target)?;
+            self.set_day_plan(from, remaining)?;
+            Ok(open.len() as u32)
         })
     }
     /// The prompt for a time of day. On a server the day's prompts come from our copy too.
@@ -384,20 +487,21 @@ fn with_id(id: &str, mut changes: Map<String, Value>) -> Value {
 // ================= Server =================
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Snapshot {
-    projects: Vec<Project>,
-    lanes: Vec<Lane>,
-    labels: Vec<TaskLabel>,
-    modules: Vec<Module>,
-    tasks: Vec<TaskItem>,
-    pins: Vec<Pin>,
+pub struct Snapshot {
+    pub projects: Vec<Project>,
+    pub lanes: Vec<Lane>,
+    pub labels: Vec<TaskLabel>,
+    pub modules: Vec<Module>,
+    /// Open work items. Ones archived offline stay here with `archived_at` until the server has them.
+    pub tasks: Vec<TaskItem>,
+    pub pins: Vec<Pin>,
     /// Older servers don't send templates.
     #[serde(default)]
-    templates: Vec<Template>,
+    pub templates: Vec<Template>,
     /// Today plans from three weeks back; older servers don't send them.
     #[serde(default)]
-    today: Vec<TodayEntry>,
-    revision: i64,
+    pub today: Vec<TodayEntry>,
+    pub revision: i64,
 }
 
 pub struct Remote {
@@ -415,6 +519,8 @@ pub struct Remote {
     live: Arc<AtomicI64>,
     online: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    /// Changes made while the server was away, waiting to be sent.
+    outbox: Mutex<Outbox>,
 }
 
 /// The agent for requests: a 15 s limit for each.
@@ -440,7 +546,7 @@ fn events_agent(route: Option<ureq::Proxy>) -> ureq::Agent {
         .into()
 }
 
-fn failure(message: impl Into<String>) -> CoreError {
+pub fn failure(message: impl Into<String>) -> CoreError {
     CoreError::InvalidInput { message: message.into() }
 }
 
@@ -502,6 +608,7 @@ impl Remote {
                 live: Arc::new(AtomicI64::new(-1)),
                 online: Arc::new(AtomicBool::new(false)),
                 stop: Arc::new(AtomicBool::new(false)),
+                outbox: Mutex::new(Outbox::load(&url)),
             };
             match remote.fetch() {
                 Err(_) if index < last && !remote.online.load(Ordering::Relaxed) => continue,
@@ -521,6 +628,7 @@ impl Remote {
                 remote.live.store(snapshot.revision, Ordering::SeqCst);
                 *remote.copy.lock().unwrap() = Some(snapshot);
                 remote.stale.store(false, Ordering::SeqCst);
+                remote.replay();
             }
             Err(error) => {
                 let unreachable = !remote.online.load(Ordering::Relaxed);
@@ -531,6 +639,7 @@ impl Remote {
                 match saved {
                     Some((_, snapshot)) if allow_offline && unreachable => {
                         *remote.copy.lock().unwrap() = Some(snapshot);
+                        remote.replay();
                     }
                     _ if allow_offline && unreachable => {}
                     _ => return Err((error.to_string(), unreachable)),
@@ -612,7 +721,9 @@ impl Remote {
         let behind =
             copy.as_ref().is_none_or(|c| self.stale.load(Ordering::SeqCst) || (live >= 0 && c.revision != live));
         let reachable = self.online.load(Ordering::Relaxed) || copy.is_none();
-        if behind && reachable {
+        // Changes waiting in the outbox show in our copy only: keep it until they're sent.
+        let waiting = copy.is_some() && !self.outbox.lock().unwrap().changes.is_empty();
+        if behind && reachable && !waiting {
             match self.fetch() {
                 Ok(snapshot) => {
                     // A change can land between the event and the fetch; take the newer revision.
@@ -656,6 +767,117 @@ impl Remote {
         self.call(op, args)?;
         self.stale.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Puts the outbox's changes on a copy fresh from the server or the disk, so it shows them.
+    fn replay(&self) {
+        let outbox = self.outbox.lock().unwrap();
+        if let Some(copy) = self.copy.lock().unwrap().as_mut() {
+            for change in &outbox.changes {
+                let _ = offline::apply(copy, change);
+            }
+        }
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.outbox.lock().unwrap().changes.len()
+    }
+
+    /// A change to a work item or plan: sent at once when the server answers (and nothing is waiting
+    /// before it), otherwise applied to our copy and kept in the outbox.
+    fn write<T>(
+        &self,
+        send: impl FnOnce() -> Result<T, CoreError>,
+        change: impl FnOnce(&Snapshot) -> Result<Change, CoreError>,
+        done: impl FnOnce(Option<TaskItem>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        if self.online.load(Ordering::Relaxed) && self.waiting() == 0 {
+            match send() {
+                // It couldn't be sent: the server went away just now. Keep it for later.
+                Err(CoreError::Storage { .. }) if !self.online.load(Ordering::Relaxed) => {}
+                result => return result,
+            }
+        }
+        let item = {
+            let mut copy = self.copy.lock().unwrap();
+            let copy = copy.as_mut().ok_or_else(|| CoreError::Storage {
+                message: "Offline, with no copy of the server's data yet.".into(),
+            })?;
+            let change = change(copy)?;
+            let item = offline::apply(copy, &change)?;
+            let mut outbox = self.outbox.lock().unwrap();
+            outbox.push(change);
+            outbox.save();
+            item
+        };
+        done(item)
+    }
+
+    /// Sends the outbox now that the server is back. Clashes come back for the person to settle.
+    pub fn sync(&self) -> Result<SyncReport, CoreError> {
+        let changes = self.outbox.lock().unwrap().changes.clone();
+        let mut report = SyncReport::default();
+        if changes.is_empty() {
+            return Ok(report);
+        }
+        let server = self.fetch()?;
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for (index, change) in changes.iter().enumerate() {
+            let (plan, clashes) = offline::reconcile(change, &server, &ids);
+            report.clashes.extend(clashes);
+            let Plan::Send(change) = plan else { continue };
+            let result = match &change {
+                Change::Create { local_id, lane_id, title, at_top } => self
+                    .call("create_task", json!({ "lane_id": lane_id, "title": title, "at_top": at_top }))
+                    .map(|made| {
+                        if let Some(id) = made["id"].as_str() {
+                            ids.insert(local_id.clone(), id.to_string());
+                        }
+                    }),
+                Change::Update { id, changes, .. } => self.call("update_task", with_id(id, changes.clone())).map(drop),
+                Change::Labels { id, label_ids, .. } => {
+                    self.call("set_task_labels", json!({ "id": id, "label_ids": label_ids })).map(drop)
+                }
+                Change::Move { id, lane_id, index, .. } => {
+                    self.call("move_task", json!({ "id": id, "lane_id": lane_id, "index": index })).map(drop)
+                }
+                Change::Archive { id } => self.call("archive_task", json!({ "id": id })).map(drop),
+                Change::Restore { id } => self.call("restore_task", json!({ "id": id })).map(drop),
+                Change::SetPlan { day, task_ids } => {
+                    self.call("set_day_plan", json!({ "day": day, "task_ids": task_ids })).map(drop)
+                }
+            };
+            match result {
+                Ok(()) => report.sent += 1,
+                Err(CoreError::Storage { message }) => {
+                    // Away again: keep the rest, with the ids the server gave so far.
+                    let mut outbox = self.outbox.lock().unwrap();
+                    outbox.changes = changes[index..].iter().map(|c| offline::with_ids(c, &ids)).collect();
+                    outbox.save();
+                    self.stale.store(true, Ordering::SeqCst);
+                    return Err(CoreError::Storage { message });
+                }
+                Err(error) => report.refused.push(error.to_string()),
+            }
+        }
+        let mut outbox = self.outbox.lock().unwrap();
+        outbox.changes.clear();
+        outbox.save();
+        self.stale.store(true, Ordering::SeqCst);
+        Ok(report)
+    }
+
+    /// Settles a clash: keeps this computer's version (sends it) or the server's (nothing to do).
+    pub fn keep_mine(&self, clash: &Clash) -> Result<(), CoreError> {
+        match clash.field.as_str() {
+            "labels" => self.act_unit("set_task_labels", json!({ "id": clash.task_id, "label_ids": clash.mine })),
+            "lane" => self.act_unit("move_task", json!({ "id": clash.task_id, "lane_id": clash.mine, "index": 0 })),
+            field => {
+                let mut changes = Map::new();
+                changes.insert(field.to_string(), clash.mine.clone());
+                self.act_unit("update_task", with_id(&clash.task_id, changes))
+            }
+        }
     }
 
     /// Follows the server's event stream on its own thread and records each new revision; the app's
@@ -758,6 +980,71 @@ mod tests {
         assert!(Remote::connect("http://127.0.0.1:9", "", false).is_err());
         let remote = Remote::connect("http://127.0.0.1:9", "", true).expect("works from the saved copy");
         assert!(!Store::Remote(Box::new(remote)).online());
+    }
+
+    /// Offline changes against a running server (see `works_with_a_live_server`): made while "offline",
+    /// with a clash from another client meanwhile, then sent.
+    #[test]
+    #[ignore]
+    fn offline_changes_reach_the_server() {
+        let address = std::env::var("OPENBOARD_TEST_SERVER").expect("OPENBOARD_TEST_SERVER");
+        let token = std::env::var("OPENBOARD_TEST_TOKEN").unwrap_or_default();
+        let other = Store::Remote(Box::new(Remote::connect_typed(&address, &token).expect("connects")));
+        let remote = Remote::connect_typed(&address, &token).expect("connects");
+        let project = other.projects(false).unwrap().into_iter().next().expect("a project");
+        let lanes = other.lanes(project.id.clone()).unwrap();
+        let todo = lanes.iter().find(|l| l.status == TaskStatus::Todo).unwrap().id.clone();
+        let done = lanes.iter().find(|l| l.status == TaskStatus::Done).unwrap().id.clone();
+        let task = other.create_task(todo.clone(), "Offline test".into(), true).unwrap();
+        let store = Store::Remote(Box::new(remote));
+        let Store::Remote(remote) = &store else { unreachable!() };
+        store.tasks(project.id.clone()).unwrap();
+
+        // Offline: changes show at once and wait.
+        remote.online.store(false, Ordering::Relaxed);
+        let title = format!("Made offline {}", crate::dates::now_seconds());
+        let made = store.create_task(todo.clone(), title.clone(), false).unwrap();
+        assert!(made.id.starts_with("local-"));
+        store.update_task(TaskItem { notes: "Notes from offline".into(), ..made.clone() }).unwrap();
+        store
+            .update_task(TaskItem { title: "Mine".into(), priority: openboard_core::Priority::High, ..task.clone() })
+            .unwrap();
+        store.move_task(task.id.clone(), done.clone(), 0).unwrap();
+        store.plan_task("2026-12-07".into(), made.id.clone()).unwrap();
+        store
+            .update_task(TaskItem {
+                notes: "Edited again".into(),
+                ..store.tasks(project.id.clone()).unwrap().into_iter().find(|t| t.id == made.id).unwrap()
+            })
+            .unwrap();
+        assert_eq!(remote.waiting(), 5, "two edits of one item fold together");
+        assert!(store.tasks(project.id.clone()).unwrap().iter().any(|t| t.title == "Mine" && t.lane_id == done));
+
+        // Meanwhile, on the phone: the same title changed.
+        other.update_task(TaskItem { title: "Theirs".into(), ..task.clone() }).unwrap();
+
+        remote.online.store(true, Ordering::Relaxed);
+        let report = remote.sync().unwrap();
+        assert_eq!(report.clashes.len(), 1, "{:?}", report.clashes);
+        assert_eq!((report.clashes[0].mine_text.as_str(), report.clashes[0].theirs_text.as_str()), ("Mine", "Theirs"));
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        assert_eq!(remote.waiting(), 0);
+        let tasks = store.tasks(project.id.clone()).unwrap();
+        let saved = tasks.iter().find(|t| t.id == task.id).unwrap();
+        assert_eq!(
+            (saved.title.as_str(), saved.priority, saved.lane_id.as_str()),
+            ("Theirs", openboard_core::Priority::High, done.as_str())
+        );
+        let new = tasks.iter().find(|t| t.title == title).expect("made on the server");
+        assert_eq!(new.notes, "Edited again");
+        assert!(!new.id.starts_with("local-"));
+        let planned = store.today_plan("2026-12-07".into()).unwrap().planned;
+        assert_eq!(planned.last().map(|t| t.id.clone()), Some(new.id.clone()), "planned under its server id");
+        // Keeping mine sends it.
+        remote.keep_mine(&report.clashes[0]).unwrap();
+        assert_eq!(store.tasks(project.id.clone()).unwrap().iter().find(|t| t.id == task.id).unwrap().title, "Mine");
+        other.archive_task(task.id).unwrap();
+        other.archive_task(new.id.clone()).unwrap();
     }
 
     /// Against a running server: `OPENBOARD_TEST_SERVER=127.0.0.1:7420 OPENBOARD_TEST_TOKEN=… cargo test

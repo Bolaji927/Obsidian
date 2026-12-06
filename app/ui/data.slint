@@ -57,6 +57,14 @@ export struct PinItem {
 // priority: 0 none, 1 low, 2 medium, 3 high, 4 urgent
 // status: 0 backlog, 1 todo, 2 doing, 3 done
 // due-tone: 0 none, 1 normal, 2 today or soon, 3 overdue
+// A field changed here while offline and on the server meanwhile.
+export struct ClashItem {
+    name: string,
+    field: string,
+    mine: string,
+    theirs: string,
+}
+
 export struct CardItem {
     id: string,
     ref: string,
@@ -295,6 +303,9 @@ export global App {
     in-out property <string> sync-url;
     in-out property <string> sync-status;
     in-out property <bool> offline;
+    // Changes made offline, waiting for the server; and clashes to settle once it's back.
+    in-out property <int> waiting;
+    in-out property <[ClashItem]> clashes;
     in-out property <string> last-backup;
     in-out property <string> version;
     in-out property <[IconChoice]> icon-choices;
@@ -338,6 +349,8 @@ export global Api {
     callback reminder-setting(string, string);
     callback test-reminder();
     callback undo();
+    callback resolve-clash(int, bool);
+    callback resolve-all(bool);
     callback redo();
     callback go-project(int);
     callback go-page(int);

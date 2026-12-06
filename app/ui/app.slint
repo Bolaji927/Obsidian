@@ -14,7 +14,7 @@ import { Drag, CardBody } from "board.slint";
 import { TodayPage, CheckinSheet, ReviewSheet } from "today.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
-import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, Toast } from "sheets.slint";
+import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
 
 export { App, Api, Theme, Drag, Icons }
 
@@ -72,7 +72,7 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
     // focus comes back here so shortcuts keep working.
-    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.checkin-open || App.review-open || App.confirm-text != "";
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.checkin-open || App.review-open || App.clashes.length > 0 || App.confirm-text != "";
     changed overlay => {
         if !overlay {
             keys.focus();
@@ -326,7 +326,7 @@ export component MainWindow inherits Window {
         drop-shadow-color: #00000030;
         offline-label := Text {
             x: 18px;
-            text: "Offline";
+            text: App.waiting > 0 ? "Offline · " + App.waiting + (App.waiting == 1 ? " change waiting" : " changes waiting") : "Offline";
             color: white;
             font-size: 12px;
             font-weight: 600;
@@ -356,6 +356,7 @@ export component MainWindow inherits Window {
     if App.checkin-open: CheckinSheet { }
     if App.review-open: ReviewSheet { }
     if App.confirm-text != "": ConfirmDialog { }
+    if App.clashes.length > 0: ClashSheet { }
     if App.toast != "": Toast {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - 24px;

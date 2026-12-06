@@ -8,6 +8,7 @@ mod backend;
 mod backup;
 mod dates;
 mod icons;
+mod offline;
 mod paths;
 mod proxy;
 mod settings;
@@ -148,6 +149,15 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(mut state) = state.try_borrow_mut() else {
                 return;
             };
+            // Back online with changes made offline: send them before reading the server's data.
+            let waiting = state.store.waiting();
+            if waiting > 0 && state.store.online() {
+                state.sync_offline(&ui);
+                state.reload(&ui);
+            }
+            if ui.global::<App>().get_waiting() != state.store.waiting() as i32 {
+                ui.global::<App>().set_waiting(state.store.waiting() as i32);
+            }
             if state.store.changed_since(state.data_version) {
                 state.reload(&ui);
             }
@@ -232,6 +242,12 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_test_reminder, |s, ui| {
         s.test_reminder(&ui);
+    });
+    on!(on_resolve_clash, |s, ui, index: i32, mine: bool| {
+        s.resolve_clash(&ui, index.max(0) as usize, mine);
+    });
+    on!(on_resolve_all, |s, ui, mine: bool| {
+        s.resolve_all(&ui, mine);
     });
     on!(on_undo, |s, ui| {
         s.undo(&ui, false);
