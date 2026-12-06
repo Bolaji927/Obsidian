@@ -45,6 +45,11 @@ openboard markdown WEB [--preset NAME] [--layout sections|checklist|table|work_p
               [--to DAY] [--range this_week|…] [--no-tbd] [--no-undated] [--max N] [--no-done]
               [--archived] [--front-matter] [--out FILE]
                                                     the board as Markdown, grouped by module
+openboard today [DAY]                               the day's plan: planned items, due, overdue,
+                                                    and what's still open from the last planned day
+openboard plan WEB-12 WEB-14 [--day DAY] [--remove] add items to a day's plan (today by default)
+openboard plan --move-open-to DAY [--day DAY]       move the plan's open items to another day
+openboard review [DAY]                              the weekly review of the week holding DAY
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
@@ -61,13 +66,26 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`,
 `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`,
-`export_markdown`, `archive_task`, `restore_task`.
+`export_markdown`, `get_today`, `plan_today`, `weekly_review`, `archive_task`, `restore_task`.
 
 An OpenBoard server (`openboard-server`) serves the same tools over HTTP at `/api/mcp`, on the data
 every synced device shares: `claude mcp add --transport http openboard https://<server>/api/mcp
 --header "Authorization: Bearer <token>"`. They take the same fields as the command, in snake_case (`append_notes`,
 `add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
 can undo in the app.
+
+## Today and the weekly review
+
+A day's plan is the work items someone means to work on that day, in order. `get_today` (the command's
+`today`) shows it with what's due that day, what's overdue, and what was planned on the last earlier
+day and is still open; `plan_today` adds (`add`), takes off (`remove`), or moves the open ones to
+another day (`move_open_to`). Days are `YYYY-MM-DD`; left out, it's today in UTC. Plan what the person
+asks for; don't fill their day on your own. Reminders through the day (desktop notifications, and
+phone pushes from the server) ask about the plan.
+
+`weekly_review` sums up a week, Monday to Sunday: done, created, slipped (due that week, still open),
+overdue, in progress, due next week, TBD, and how the planned days went, as Markdown. Asked to write
+the review, start from it and add what stands out; keep the person's own words for their work items.
 
 ## Templates
 
@@ -124,7 +142,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/markdown.rs` a board as Markdown, grouped by module, with the details picked (`MarkdownOptions`). `src/templates.rs` board and module templates (a `template` table, content as JSON; saved, used, exported in full exports). `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `Sources/OpenBoardCore/` and `Sources/OpenBoardCoreFFI/include/` are generated by `build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
   - Window (`ContentView.swift`): no title bar and no split view. The sidebar and the page sit side by side on one background (sidebar material plus the project theme); the page is a rounded card inset by the page frame (Settings > Appearance, ⌥⌘F), so sidebar and frame read as one surface. The sidebar resizes by its edge (210 to 320 pt) and hides with ⌘S (`model.isSidebarVisible`); hidden, it takes the traffic lights with it and peeks in from the left edge. The selected work item opens in `TaskPanel` (`TaskDetailView.swift`) on the right, on the same background, with Details and History tabs. Title and notes save after a 2 s pause, on Return, on leaving the field, or with the ✓ that shows while they're unsaved; everything else saves at once. The store folds a title or notes change into the previous one to the same field within a minute (`record_text`), so History shows one entry per edit. Replacing the `.sidebar` command group drops groups placed `before: .sidebar`, so the View menu items all live in one `CommandGroup(replacing: .sidebar)`.

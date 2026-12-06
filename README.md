@@ -186,6 +186,29 @@ sending it. A link can expire after a day, a week, 30 or 90 days, and **Turn off
 Links are kept in `shares.json` next to the data file, not in exports. On a private tailnet only people
 on it can open them; with public access (Funnel), anyone with the link can.
 
+### Today, reminders, and the weekly review
+
+**Today** (Ctrl T, or T in the web app) is where you pick what you'll work on: add items from a search,
+from what's due or overdue, or from what was left open last time. Check them off as you go, move one to
+tomorrow, or move everything still open at the end of the day. Ctrl D (D in the web app), or the sun
+button in the task panel, puts the selected item on today's plan.
+
+Reminders ask about the plan: at **8** what's due and planned ("Plan your day"), at **12** a check-in,
+at **3** what's left before the end of the day, and at **5** a wrap-up, Monday to Friday; on **Friday at
+4** the **weekly review**: what got done, what slipped, what's overdue and due next week, and how the
+planned days went, ready to copy as Markdown. Change the times, the review day, and weekends in
+**Settings › Reminders**.
+
+- **On the desktop**, the app shows a notification and opens the check-in in the window, where you can
+  check items off or change the day. If you open it later in the day, the morning check-in shows then.
+- **On your phone**, the server sends them through [ntfy](https://ntfy.sh), even when your computer is
+  off: install the ntfy app, turn on **Phone notifications** in Settings › Reminders (the app or the web
+  app, while connected to the server), and subscribe to the topic it shows. A tap opens Today or the
+  review in the web app. Use **Send a test** to check. Topics on ntfy.sh are public to anyone who knows
+  the name, so keep the long random one, or point it at your own ntfy server with an access token.
+
+Agents can plan the day and write the review too: `get_today`, `plan_today`, and `weekly_review`.
+
 ### Syncing the desktop app
 
 In **Settings › Sync**, enter the server's address (`https://openboard.<tailnet>.ts.net`, or
@@ -195,8 +218,12 @@ the window within a second, and yours show there. **Copy** (in the same tab) mer
 local projects into the server once, to move in.
 
 If the server can't be reached, the app opens with the last copy of its data (kept in
-`~/.cache/OpenBoard/server-copy.json`) and shows **Offline**; changes need the server, and it reconnects
-by itself. **Disconnect** goes back to the local data file, which is left as it was. The address and
+`~/.cache/OpenBoard/server-copy.json`) and shows **Offline**, and it reconnects by itself. You can keep
+working: new work items, edits, labels, moves, archiving, and planning show at once and wait (in
+`~/.cache/OpenBoard/outbox.json`, so a restart keeps them; the badge counts them). When the server is
+back they're sent in order. If the same field was changed elsewhere meanwhile, say on your phone, the
+app shows both versions and you pick which stays. Projects, lanes, labels, and modules still need the
+server. **Disconnect** goes back to the local data file, which is left as it was. The address and
 token are kept in the settings file, readable by you only. Backups and exports, while connected, are of
 the server's data.
 
@@ -220,6 +247,10 @@ Moving from the Mac? Export from the Mac app (File › Export), then
 - **A theme per project**: up to three colors, a light, dark or system sidebar, intensity, and grain,
   with an icon or any emoji (Ctrl Shift T).
 - **Home** (Ctrl 0): what's overdue, due this week, and in progress across every project.
+- **Today** (Ctrl T): plan the day, with check-ins through it and a weekly review on Friday, as desktop
+  notifications and phone pushes.
+- **Undo** (Ctrl Z, Ctrl Shift Z to redo) for changes to work items and the day's plan, in the app and
+  the web app.
 - **Ctrl K** searches every project (titles, ids, notes, labels, modules) and runs commands.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: export everything (Ctrl Shift E) or one project (Ctrl Alt E) as JSON, import merged
@@ -290,6 +321,9 @@ The Mac app's ⌘ shortcuts use Ctrl here.
 | Search and commands | Ctrl K |
 | New work item | Ctrl N |
 | Home | Ctrl 0 |
+| Today | Ctrl T |
+| Selected item on today's plan | Ctrl D |
+| Undo / redo | Ctrl Z / Ctrl Shift Z |
 | Project 1–9 | Ctrl 1–9 |
 | Next / previous project | Ctrl Alt → / ← |
 | Move card a lane right / left | Ctrl ] / Ctrl [ |
