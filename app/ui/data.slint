@@ -162,6 +162,23 @@ export struct MarkdownChoice {
     on: bool,
 }
 
+// One row of segments in the Markdown export: labels shown, the values they stand for, the one picked (-1 for none).
+export struct MarkdownPick {
+    key: string,
+    label: string,
+    options: [string],
+    values: [string],
+    selected: int,
+}
+
+// A Markdown export preset; built-in ones can't be deleted.
+export struct MarkdownPresetItem {
+    id: string,
+    name: string,
+    on: bool,
+    builtin: bool,
+}
+
 export struct IconChoice {
     name: string,
     icon: image,
@@ -257,7 +274,14 @@ export global App {
     in-out property <string> markdown-project;
     in-out property <[[MarkdownChoice]]> markdown-detail-rows;
     in-out property <[[MarkdownChoice]]> markdown-part-rows;
-    in-out property <bool> markdown-checklist: false;
+    in-out property <[MarkdownPick]> markdown-picks;
+    in-out property <[MarkdownPick]> markdown-range-picks;
+    in-out property <[[MarkdownChoice]]> markdown-due-rows;
+    in-out property <[[MarkdownChoice]]> markdown-module-rows;
+    in-out property <[[MarkdownPresetItem]]> markdown-preset-rows;
+    in-out property <bool> markdown-custom: false;
+    in-out property <string> markdown-from;
+    in-out property <string> markdown-to;
     in-out property <string> markdown-preview;
 }
 
@@ -348,6 +372,11 @@ export global Api {
     callback export-project();
     callback open-markdown();
     callback markdown-choice(string, bool);
+    callback markdown-pick(string, string);
+    callback markdown-apply-preset(string);
+    callback markdown-save-preset(string);
+    callback markdown-delete-preset(string);
+    callback set-due-tbd(string);
     callback save-markdown();
     callback markdown-copied();
     callback import-data(bool);

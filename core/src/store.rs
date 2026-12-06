@@ -7,8 +7,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    TaskLabel, TaskStatus, normalized_due, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates,
 };
 use crate::search::{self, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -363,9 +363,7 @@ impl ProjectStore {
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         let title = required_text(&task.title, "Task title")?;
-        if let Some(due_date) = &task.due_date {
-            validate_date(due_date)?;
-        }
+        let due_date = normalized_due(task.due_date)?;
         let connection = self.connection();
         let saved = db::task(&connection, &task.id)?;
         if let Some(cycle_id) = &task.cycle_id
@@ -383,7 +381,7 @@ impl ProjectStore {
             notes: task.notes,
             kind: task.kind,
             priority: task.priority,
-            due_date: task.due_date,
+            due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
             ..saved.clone()
@@ -1008,6 +1006,10 @@ mod tests {
         assert_eq!(saved.title, "Final copy");
         assert_eq!(saved.priority, Priority::High);
         assert_eq!((saved.status, saved.lane_id.as_str()), (TaskStatus::Todo, task.lane_id.as_str()));
+        let tbd = store.update_task(TaskItem { due_date: Some(" tbd ".into()), ..saved.clone() }).unwrap();
+        assert_eq!(tbd.due_date.as_deref(), Some("TBD"), "TBD is a due date of its own");
+        let blank = store.update_task(TaskItem { due_date: Some(" ".into()), ..saved }).unwrap();
+        assert_eq!(blank.due_date, None);
         let invalid = TaskItem { due_date: Some("2026-02-30".into()), ..task };
         assert!(matches!(store.update_task(invalid), Err(CoreError::InvalidInput { .. })));
     }

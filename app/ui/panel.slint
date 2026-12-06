@@ -426,6 +426,19 @@ export component TaskPanel inherits Rectangle {
                             clicked => { date-picker.show(); }
                         }
 
+                        Button {
+                            text: "TBD";
+                            button-height: 22px;
+                            prominent: App.task.due == "TBD";
+                            clicked => {
+                                if App.task.due == "TBD" {
+                                    Api.clear-due(App.task.id);
+                                } else {
+                                    Api.set-due-tbd(App.task.id);
+                                }
+                            }
+                        }
+
                         if App.task.due != "": IconButton {
                             icon: Icons.x;
                             size: 22px;

@@ -463,8 +463,26 @@ pub(crate) fn required_text(value: &str, field: &str) -> Result<String, CoreErro
     Ok(trimmed.to_string())
 }
 
+/// A due date that's still to be decided: not a day yet, but not "no date" either, so exports can
+/// keep or leave out these work items. Sorts after every real date.
+pub const TBD: &str = "TBD";
+
+/// A due date as typed: blank is none, `tbd` in any case is [`TBD`], else a `YYYY-MM-DD` day.
+pub(crate) fn normalized_due(value: Option<String>) -> Result<Option<String>, CoreError> {
+    let Some(value) = value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else { return Ok(None) };
+    if value.eq_ignore_ascii_case(TBD) {
+        return Ok(Some(TBD.into()));
+    }
+    validate_date(&value)?;
+    Ok(Some(value))
+}
+
+/// A `YYYY-MM-DD` day, or [`TBD`].
 pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {
-    let invalid = || CoreError::invalid(format!("'{value}' is not a date in YYYY-MM-DD form."));
+    if value == TBD {
+        return Ok(());
+    }
+    let invalid = || CoreError::invalid(format!("'{value}' is not a date in YYYY-MM-DD form, or TBD."));
     let bytes = value.as_bytes();
     let shaped = bytes.len() == 10
         && bytes[4] == b'-'

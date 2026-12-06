@@ -15,8 +15,8 @@ use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
-    App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, MarkdownChoice, ModuleItem,
-    PinItem, ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
+    App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, MarkdownChoice, MarkdownPick,
+    MarkdownPresetItem, ModuleItem, PinItem, ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
 };
 use crate::{dates, icons};
 
@@ -62,6 +62,9 @@ pub struct State {
     pub hits: Vec<Hit>,
     pub pending: Option<Pending>,
     pub data_version: i64,
+    /// The Markdown preset picked last, until a choice changes; and whether the custom due range shows.
+    pub markdown_preset: Option<String>,
+    pub markdown_custom: bool,
     // The open project's data, as last loaded.
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
@@ -213,6 +216,8 @@ impl State {
             hits: Vec::new(),
             pending: None,
             data_version: 0,
+            markdown_preset: None,
+            markdown_custom: false,
             lanes: Vec::new(),
             labels: Vec::new(),
             modules: Vec::new(),
@@ -473,17 +478,114 @@ impl State {
         ];
         let parts = vec![
             choice("summary", "Summary line", o.summary),
+            choice("progress", "Progress by module", o.progress),
             choice("board_notes", "Board notes", o.board_notes),
             choice("module_descriptions", "Module descriptions", o.module_descriptions),
             choice("include_done", "Done items", o.include_done),
             choice("include_archived", "Archived items", o.include_archived),
+            choice("strike_done", "Strike out done", o.strike_done),
+            choice("mark_overdue", "Mark overdue", o.mark_overdue),
+            choice("front_matter", "Front matter (Obsidian)", o.front_matter),
         ];
+        let due = vec![
+            choice("include_tbd", "Due TBD", o.include_tbd),
+            choice("include_undated", "With no due date", o.include_undated),
+        ];
+        let mut module_ids: Vec<(String, String)> =
+            self.modules.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
+        module_ids.push((String::new(), "No module".into()));
+        let modules: Vec<MarkdownChoice> = module_ids
+            .iter()
+            .map(|(id, name)| choice(&format!("module:{id}"), name, o.modules.is_empty() || o.modules.contains(id)))
+            .collect();
         let rows = |items: Vec<MarkdownChoice>, per_row: usize| -> ModelRc<ModelRc<MarkdownChoice>> {
             model(items.chunks(per_row).map(|row| model(row.to_vec())).collect())
         };
-        app.set_markdown_detail_rows(rows(details, 5));
-        app.set_markdown_part_rows(rows(parts, 3));
-        app.set_markdown_checklist(o.checklist);
+        app.set_markdown_detail_rows(rows(details, 4));
+        app.set_markdown_part_rows(rows(parts, 2));
+        app.set_markdown_due_rows(rows(due, 2));
+        app.set_markdown_module_rows(rows(modules, 3));
+
+        let pick = |key: &str, label: &str, choices: &[(&str, &str)], current: &str| MarkdownPick {
+            key: key.into(),
+            label: label.into(),
+            options: model(choices.iter().map(|(_, l)| SharedString::from(*l)).collect()),
+            values: model(choices.iter().map(|(v, _)| SharedString::from(*v)).collect()),
+            selected: choices.iter().position(|(v, _)| *v == current).map_or(-1, |i| i as i32),
+        };
+        let layout = match o.layout.as_str() {
+            "" if o.checklist => "checklist",
+            "" => "sections",
+            other => other,
+        };
+        let max = o.max_per_group.to_string();
+        let level = o.heading_level.clamp(1, 3).to_string();
+        app.set_markdown_picks(model(vec![
+            pick(
+                "layout",
+                "Layout",
+                &[("sections", "Sections"), ("checklist", "Checklist"), ("table", "Table"), ("work_plan", "Work plan")],
+                layout,
+            ),
+            pick(
+                "group_by",
+                "Group by",
+                &[("module", "Module"), ("lane", "Lane"), ("module_lane", "Module, lane"), ("none", "None")],
+                if o.group_by.is_empty() { "module" } else { &o.group_by },
+            ),
+            pick(
+                "sort",
+                "Sort",
+                &[("board", "Board order"), ("priority", "Priority"), ("due", "Due date")],
+                if o.sort.is_empty() { "board" } else { &o.sort },
+            ),
+            pick(
+                "max_per_group",
+                "Most per group",
+                &[("0", "All"), ("3", "3"), ("5", "5"), ("10", "10"), ("20", "20")],
+                &max,
+            ),
+            pick("heading_level", "Headings start at", &[("1", "H1"), ("2", "H2"), ("3", "H3")], &level),
+        ]));
+        let custom =
+            self.markdown_custom || (o.due_range.is_empty() && !(o.due_from.is_empty() && o.due_to.is_empty()));
+        let range = if custom { "custom" } else { o.due_range.as_str() };
+        app.set_markdown_range_picks(model(vec![
+            pick(
+                "due_range",
+                "",
+                &[
+                    ("", "Any time"),
+                    ("this_week", "This week"),
+                    ("next_week", "Next week"),
+                    ("this_month", "This month"),
+                ],
+                range,
+            ),
+            pick(
+                "due_range",
+                "",
+                &[("next_30_days", "Next 30 days"), ("overdue", "Overdue"), ("custom", "Custom…")],
+                range,
+            ),
+        ]));
+        app.set_markdown_custom(custom);
+        app.set_markdown_from(o.due_from.clone().into());
+        app.set_markdown_to(o.due_to.clone().into());
+
+        let presets: Vec<MarkdownPresetItem> = self
+            .store
+            .markdown_presets()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| MarkdownPresetItem {
+                on: self.markdown_preset.as_deref() == Some(p.id.as_str()),
+                id: p.id.into(),
+                name: p.name.into(),
+                builtin: p.builtin,
+            })
+            .collect();
+        app.set_markdown_preset_rows(model(presets.chunks(3).map(|row| model(row.to_vec())).collect()));
         app.set_markdown_project(project.name.clone().into());
         let text = self.store.export_project_markdown(project.id.clone(), self.markdown_options());
         app.set_markdown_preview(text.unwrap_or_else(|e| format!("Couldn't make the Markdown: {e}")).into());
@@ -498,6 +600,24 @@ impl State {
     }
 
     pub fn set_markdown_choice(&mut self, key: &str, on: bool) {
+        self.markdown_preset = None;
+        if let Some(id) = key.strip_prefix("module:") {
+            let all: Vec<String> = self.modules.iter().map(|m| m.id.clone()).chain([String::new()]).collect();
+            let o = &mut self.settings.markdown;
+            let mut picked = if o.modules.is_empty() { all.clone() } else { o.modules.clone() };
+            picked.retain(|m| m != id);
+            if on {
+                picked.push(id.to_string());
+            }
+            // Every module picked is the same as none picked: new modules come in too.
+            o.modules = if all.iter().all(|m| picked.contains(m)) {
+                vec![]
+            } else {
+                all.into_iter().filter(|m| picked.contains(m)).collect()
+            };
+            self.settings.save();
+            return;
+        }
         let o = &mut self.settings.markdown;
         let field = match key {
             "ids" => &mut o.ids,
@@ -515,10 +635,71 @@ impl State {
             "include_done" => &mut o.include_done,
             "include_archived" => &mut o.include_archived,
             "checklist" => &mut o.checklist,
+            "progress" => &mut o.progress,
+            "strike_done" => &mut o.strike_done,
+            "mark_overdue" => &mut o.mark_overdue,
+            "front_matter" => &mut o.front_matter,
+            "include_tbd" => &mut o.include_tbd,
+            "include_undated" => &mut o.include_undated,
             _ => return,
         };
         *field = on;
         self.settings.save();
+    }
+
+    /// A segmented choice of the export: layout, grouping, sort, most per group, heading level,
+    /// due range, and the custom range's ends.
+    pub fn set_markdown_pick(&mut self, key: &str, value: &str) {
+        self.markdown_preset = None;
+        let o = &mut self.settings.markdown;
+        match key {
+            "layout" => {
+                o.layout = value.into();
+                o.checklist = false;
+            }
+            "group_by" => o.group_by = value.into(),
+            "sort" => o.sort = value.into(),
+            "max_per_group" => o.max_per_group = value.parse().unwrap_or(0),
+            "heading_level" => o.heading_level = value.parse().unwrap_or(1),
+            "due_range" => {
+                self.markdown_custom = value == "custom";
+                o.due_range = if self.markdown_custom { String::new() } else { value.into() };
+                if !self.markdown_custom {
+                    o.due_from.clear();
+                    o.due_to.clear();
+                }
+            }
+            "due_from" => o.due_from = value.trim().into(),
+            "due_to" => o.due_to = value.trim().into(),
+            _ => return,
+        }
+        self.settings.save();
+    }
+
+    pub fn apply_markdown_preset(&mut self, ui: &MainWindow, id: &str) {
+        let Some(presets) = Self::attempt(ui, self.store.markdown_presets()) else { return };
+        let Some(preset) = presets.into_iter().find(|p| p.id == id) else { return };
+        self.markdown_custom = preset.options.due_range.is_empty()
+            && !(preset.options.due_from.is_empty() && preset.options.due_to.is_empty());
+        self.settings.markdown = preset.options;
+        self.markdown_preset = Some(preset.id);
+        self.settings.save();
+    }
+
+    pub fn save_markdown_preset(&mut self, ui: &MainWindow, name: &str) {
+        let options = MarkdownOptions { today: String::new(), utc_offset_minutes: 0, ..self.settings.markdown.clone() };
+        if let Some(preset) = Self::attempt(ui, self.store.save_markdown_preset(name.trim().to_string(), options)) {
+            Self::toast(ui, format!("Saved preset {}", preset.name));
+            self.markdown_preset = Some(preset.id);
+        }
+    }
+
+    pub fn delete_markdown_preset(&mut self, ui: &MainWindow, id: &str) {
+        if Self::attempt(ui, self.store.delete_markdown_preset(id.to_string())).is_some()
+            && self.markdown_preset.as_deref() == Some(id)
+        {
+            self.markdown_preset = None;
+        }
     }
 
     /// Writes the open project's Markdown to a file the person picks.

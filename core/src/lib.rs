@@ -13,9 +13,9 @@ mod templates;
 mod transfer;
 
 pub use error::CoreError;
-pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions};
+pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions, MarkdownPreset};
 pub use model::{
-    Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
+    Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TBD, TaskChange, TaskItem, TaskKind, TaskLabel,
     TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;

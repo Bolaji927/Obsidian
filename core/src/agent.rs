@@ -87,7 +87,7 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
-                    "due": { "type": "string", "description": "YYYY-MM-DD" },
+                    "due": { "type": "string", "description": "YYYY-MM-DD, or TBD (to be decided)" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
@@ -110,7 +110,7 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
-                    "due": { "type": "string", "description": "YYYY-MM-DD, or empty to clear" },
+                    "due": { "type": "string", "description": "YYYY-MM-DD, TBD (to be decided), or empty to clear" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
@@ -187,7 +187,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "export_markdown",
-        description: "A project's board as Markdown: its work items grouped by module, in board order, with the chosen details. Returns the text; nothing is changed.",
+        description: "A project's board as Markdown: its work items grouped by module, in board order, with the chosen details, layout, and filters. Returns the text; nothing is changed.",
         schema: || {
             json!({
                 "type": "object",
@@ -199,7 +199,21 @@ pub const TOOLS: &[Tool] = &[
                     },
                     "include_done": { "type": "boolean", "description": "Work items in Done lanes (default true)" },
                     "archived": { "type": "boolean", "description": "Also archived work items, marked as archived" },
-                    "checklist": { "type": "boolean", "description": "One checklist line per work item instead of a section each" }
+                    "preset": { "type": "string", "description": "Start from a preset by name (Full board, Work plan, Due this week, Checklist, or a saved one); other fields change it" },
+                    "layout": { "type": "string", "enum": ["sections", "checklist", "table", "work_plan"], "description": "sections (default), one checklist line each, a table per group, or work_plan task cards three to a row" },
+                    "group_by": { "type": "string", "enum": ["module", "lane", "module_lane", "none"] },
+                    "sort": { "type": "string", "enum": ["board", "priority", "due"] },
+                    "modules": { "type": "array", "items": { "type": "string" }, "description": "Only these modules, by name; \"No module\" for work items in none" },
+                    "from": { "type": "string", "description": "Due on or after YYYY-MM-DD" },
+                    "to": { "type": "string", "description": "Due on or before YYYY-MM-DD" },
+                    "range": { "type": "string", "enum": ["this_week", "next_week", "this_month", "next_30_days", "overdue"], "description": "A due range counted from today (UTC), instead of from and to" },
+                    "no_tbd": { "type": "boolean", "description": "Leave out work items due TBD" },
+                    "no_undated": { "type": "boolean", "description": "Leave out work items with no due date" },
+                    "max": { "type": "integer", "description": "At most this many work items per module (or lane)" },
+                    "no_progress": { "type": "boolean", "description": "No \"3 of 8 done\" by module headings" },
+                    "front_matter": { "type": "boolean", "description": "YAML properties at the top, for Obsidian" },
+                    "heading_level": { "type": "integer", "description": "The title's heading level, 1 to 3" },
+                    "checklist": { "type": "boolean", "description": "Same as layout checklist" }
                 },
                 "required": ["project"]
             })
@@ -520,10 +534,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
-    let due = args.text("due").filter(|d| !d.trim().is_empty());
-    if let Some(due) = &due {
-        crate::model::validate_date(due)?;
-    }
+    let due = crate::model::normalized_due(args.text("due"))?;
 
     let created = store.create_task(lane.id.clone(), args.required("title")?, args.flag("top"))?;
     let task = TaskItem {
@@ -678,13 +689,90 @@ fn add_template_to_project(store: &ProjectStore, args: &Args) -> Result<Value, C
 
 fn export_markdown(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let project = project_by_key(store, &args.required("project")?)?;
-    let mut options = MarkdownOptions::default();
+    let mut options = match args.text("preset").filter(|p| !p.trim().is_empty()) {
+        Some(name) => {
+            let presets = store.markdown_presets()?;
+            let found = presets.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| {
+                let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
+                CoreError::invalid(format!("No preset '{name}'. Presets: {}.", names.join(", ")))
+            })?;
+            found.options.clone()
+        }
+        None => MarkdownOptions::default(),
+    };
     if let Some(details) = args.list("details") {
         options = options.with_details(&details)?;
     }
-    options.include_done = args.0.get("include_done").and_then(Value::as_bool).unwrap_or(true);
-    options.include_archived = args.flag("archived");
-    options.checklist = args.flag("checklist");
+    if let Some(done) = args.0.get("include_done").and_then(Value::as_bool) {
+        options.include_done = done;
+    }
+    options.include_archived |= args.flag("archived");
+    if args.flag("checklist") {
+        options.layout = "checklist".into();
+    }
+    let text = |key: &str| args.text(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let word = |value: String| value.replace(['-', ' '], "_").to_ascii_lowercase();
+    if let Some(layout) = text("layout") {
+        options.layout = word(layout);
+    }
+    if let Some(group) = text("group_by") {
+        options.group_by = word(group);
+    }
+    if let Some(sort) = text("sort") {
+        options.sort = word(sort);
+    }
+    if let Some(range) = text("range") {
+        options.due_range = word(range);
+    }
+    if let Some(from) = text("from") {
+        options.due_from = from;
+    }
+    if let Some(to) = text("to") {
+        options.due_to = to;
+    }
+    let number = |key: &str| -> Result<Option<u32>, CoreError> {
+        match args.0.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(n)) => Ok(n.as_u64().map(|n| n.min(1000) as u32)),
+            Some(other) => other
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .parse::<u32>()
+                .map(Some)
+                .map_err(|_| CoreError::invalid(format!("'{key}' takes a number."))),
+        }
+    };
+    if let Some(max) = number("max")? {
+        options.max_per_group = max;
+    }
+    if let Some(level) = number("heading_level")? {
+        options.heading_level = level.clamp(1, 3);
+    }
+    options.include_tbd &= !args.flag("no_tbd");
+    options.include_undated &= !args.flag("no_undated");
+    options.progress &= !args.flag("no_progress");
+    options.front_matter |= args.flag("front_matter");
+    if let Some(names) = args.list("modules") {
+        let modules = store.modules(project.id.clone())?;
+        let mut ids = vec![];
+        for name in names {
+            if name.eq_ignore_ascii_case("no module") || name.eq_ignore_ascii_case("none") {
+                ids.push(String::new());
+                continue;
+            }
+            let found = modules.iter().find(|m| m.name.eq_ignore_ascii_case(&name)).ok_or_else(|| {
+                let known: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+                CoreError::invalid(format!(
+                    "{} has no module '{name}'. Modules: {}, or No module.",
+                    project.key,
+                    known.join(", ")
+                ))
+            })?;
+            ids.push(found.id.clone());
+        }
+        options.modules = ids;
+    }
     options.today = crate::markdown::today_utc();
     let markdown = store.export_project_markdown(project.id, options)?;
     Ok(json!({ "project": project.key, "markdown": markdown }))
@@ -777,7 +865,8 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" | "checklist" => {
+                "all" | "top" | "yes" | "archived" | "checklist" | "no_tbd" | "no_undated" | "no_progress"
+                | "front_matter" => {
                     options.insert(key, json!(true));
                 }
                 "no_done" => {
@@ -800,7 +889,8 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                         "detail" => "details".to_string(),
                         _ => key,
                     };
-                    if key.ends_with("labels") || key == "details" {
+                    let key = if key == "module" && command == "markdown" { "modules".to_string() } else { key };
+                    if key.ends_with("labels") || key == "details" || key == "modules" {
                         let list = options.entry(key).or_insert_with(|| json!([]));
                         if let Some(items) = list.as_array_mut() {
                             items.extend(value.split(',').map(|part| json!(part.trim())));
@@ -898,7 +988,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "markdown" => {
             need(
                 1,
-                "markdown <PROJECT> [--details id,lane,notes,…] [--no-done] [--archived] [--checklist] [--out FILE]",
+                "markdown <PROJECT> [--preset NAME] [--layout sections|checklist|table|work_plan] [--group-by …] \
+                 [--sort …] [--details id,lane,notes,…] [--module NAME]… [--from DAY] [--to DAY] [--range this_week|…] \
+                 [--no-tbd] [--no-undated] [--max N] [--no-done] [--archived] [--front-matter] [--out FILE]",
             )?;
             options.insert("project".into(), json!(positional[0]));
             "export_markdown"
@@ -1187,6 +1279,42 @@ mod tests {
                 json!({
                     "project": "WEB", "details": ["id", "notes", "due"], "include_done": false,
                     "checklist": true, "out": "b.md"
+                })
+            )
+        );
+
+        // Layouts, filters, and presets.
+        run(
+            &store,
+            "create_task",
+            json!({ "project": "WEB", "title": "Decide later", "due": "tbd", "module": "Launch" }),
+        )
+        .unwrap();
+        let plan = run(
+            &store,
+            "export_markdown",
+            json!({ "project": "WEB", "preset": "work plan", "modules": ["launch"], "max": "1", "no_tbd": true }),
+        )
+        .unwrap();
+        let text = plan["markdown"].as_str().unwrap();
+        assert!(text.contains("· Work plan") && text.contains("openboard-work-plan"), "{text}");
+        assert!(!text.contains("Decide later"), "TBD left out");
+        let tbd = run(&store, "export_markdown", json!({ "project": "WEB", "layout": "table", "range": "overdue" }));
+        assert!(tbd.is_ok());
+        let bad = run(&store, "export_markdown", json!({ "project": "WEB", "modules": ["Nope"] })).unwrap_err();
+        assert!(bad.to_string().contains("Modules: Launch"), "{bad}");
+        let bad = run(&store, "export_markdown", json!({ "project": "WEB", "preset": "Nope" })).unwrap_err();
+        assert!(bad.to_string().contains("Work plan"), "{bad}");
+        assert_eq!(
+            parse_command(&argv(
+                "markdown|WEB|--layout|work-plan|--module|Launch|--module|No module|--max|3|--no-tbd|--range|this_week"
+            ))
+            .unwrap(),
+            Command::Tool(
+                "export_markdown",
+                json!({
+                    "project": "WEB", "layout": "work-plan", "modules": ["Launch", "No module"], "max": "3",
+                    "no_tbd": true, "range": "this_week"
                 })
             )
         );

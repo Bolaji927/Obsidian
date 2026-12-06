@@ -13,7 +13,8 @@ shows in the app within a second, and each edit is kept in the task's History.
 - Labels and modules are named per project. Unknown names are refused with the list of real ones;
   run `openboard projects` to see them. Agents can create modules (`create_module`), not labels.
 - Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
-- Due dates are `YYYY-MM-DD`.
+- Due dates are `YYYY-MM-DD`, or `TBD` for a date still to be decided (it isn't "no date": exports
+  can keep or leave out TBD items). `--no-due` clears it.
 
 ## Command
 
@@ -39,7 +40,10 @@ openboard save-template WEB [--module Launch] [--name …] [--description …]
                                                     save the board (or one module) as a template
 openboard new-project "Site" "My Blog" [--key BLG]  a new project from a board template
 openboard use-template "Launch" WEB                 add a module template to a board
-openboard markdown WEB [--details id,lane,notes,…] [--no-done] [--archived] [--checklist] [--out FILE]
+openboard markdown WEB [--preset NAME] [--layout sections|checklist|table|work_plan] [--group-by …]
+              [--sort board|priority|due] [--details id,lane,notes,…] [--module NAME]… [--from DAY]
+              [--to DAY] [--range this_week|…] [--no-tbd] [--no-undated] [--max N] [--no-done]
+              [--archived] [--front-matter] [--out FILE]
                                                     the board as Markdown, grouped by module
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
@@ -80,8 +84,21 @@ as a heading with its work items in board order, then the work items in no modul
 picks what each work item shows: `id`, `lane`, `priority`, `type`, `labels`, `due`, `notes`,
 `created`, `completed`, plus `summary` (counts and date under the title), `board_notes`, and
 `descriptions` (module descriptions), or `all`. Without it, all but `created` and `completed`.
-`--no-done` leaves out Done lanes, `--archived` adds archived items, `--checklist` makes one
-`- [ ]` line per work item instead of a section each, and `--out` writes the file.
+`--no-done` leaves out Done lanes, `--archived` adds archived items, and `--out` writes the file.
+
+- `--layout`: `sections` (a heading per work item), `checklist` (one `- [ ]` line each; `--checklist`
+  is the same), `table` (a table per group), or `work_plan` (HTML task cards, three to a row, under
+  each module's heading).
+- `--group-by` `module` (default), `lane`, `module_lane`, or `none`; `--sort` `board` (default),
+  `priority`, or `due`. Module headings show "3 of 8 done" unless `--no-progress`.
+- `--module` repeats to keep only those modules (`"No module"` for work items in none).
+- Due filters: `--from` and `--to` (`YYYY-MM-DD`), or `--range` `this_week`, `next_week`,
+  `this_month`, `next_30_days`, or `overdue` (counted from today, UTC; weeks start Monday). With a
+  filter, TBD and undated work items still show unless `--no-tbd` or `--no-undated`.
+- `--max N` shows at most N work items per group, then "…and 4 more".
+- `--front-matter` adds YAML properties for Obsidian; `--heading-level 2` starts the title at `##`.
+- `--preset` starts from a saved set of choices: `Full board`, `Work plan`, `Due this week`,
+  `Checklist`, or one saved in the app; the other flags change it.
 
 ## Good habits
 

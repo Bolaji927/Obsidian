@@ -225,7 +225,10 @@ fn patch_task(task: &mut TaskItem, patch: &Map<String, Value>) -> Result<(), Fai
 
 pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Answer {
     let op = body.get("op").and_then(Value::as_str).unwrap_or_default().to_string();
-    let reads = matches!(op.as_str(), "archived_tasks" | "history" | "markdown" | "search" | "suggest_key" | "task");
+    let reads = matches!(
+        op.as_str(),
+        "archived_tasks" | "history" | "markdown" | "markdown_presets" | "search" | "suggest_key" | "task"
+    );
     let shared = state.clone();
     let result = blocking(&state, move |store| run(store, &op, &body)).await;
     if result.is_ok() && !reads {
@@ -264,6 +267,21 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             }
             let a: A = args(body)?;
             json!({ "markdown": store.export_project_markdown(a.project_id, a.options)? })
+        }
+        "markdown_presets" => json!(store.markdown_presets()?),
+        "save_markdown_preset" => {
+            #[derive(Deserialize)]
+            struct A {
+                name: String,
+                #[serde(default)]
+                options: MarkdownOptions,
+            }
+            let a: A = args(body)?;
+            json!(store.save_markdown_preset(a.name, a.options)?)
+        }
+        "delete_markdown_preset" => {
+            store.delete_markdown_preset(args::<Id>(body)?.id)?;
+            json!({})
         }
         "search" => {
             #[derive(Deserialize)]

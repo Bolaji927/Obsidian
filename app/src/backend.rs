@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openboard_core::{
-    CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, Module, NewProject, Pin, PinKind, Project,
-    ProjectStore, SearchResults, TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
+    CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset, Module, NewProject, Pin, PinKind,
+    Project, ProjectStore, SearchResults, TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,18 @@ impl Store {
             let answer = r.call("markdown", json!({ "project_id": project_id, "options": options }))?;
             Ok(answer["markdown"].as_str().unwrap_or_default().to_string())
         })
+    }
+
+    pub fn markdown_presets(&self) -> Result<Vec<MarkdownPreset>, CoreError> {
+        either!(self, s => s.markdown_presets(), r => r.ask("markdown_presets", json!({})))
+    }
+
+    pub fn save_markdown_preset(&self, name: String, options: MarkdownOptions) -> Result<MarkdownPreset, CoreError> {
+        either!(self, s => s.save_markdown_preset(name, options), r => r.ask("save_markdown_preset", json!({ "name": name, "options": options })))
+    }
+
+    pub fn delete_markdown_preset(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_markdown_preset(id), r => r.call("delete_markdown_preset", json!({ "id": id })).map(|_| ()))
     }
 
     pub fn export_json(&self) -> Result<String, CoreError> {
@@ -716,6 +728,9 @@ mod tests {
         let options = MarkdownOptions { checklist: true, ..MarkdownOptions::default() };
         let markdown = store.export_project_markdown(project.id.clone(), options).unwrap();
         assert!(markdown.contains("- [ ] **") && markdown.contains("From the desktop"), "{markdown}");
+        let preset = store.save_markdown_preset("Desktop preset".into(), MarkdownOptions::default()).unwrap();
+        assert!(store.markdown_presets().unwrap().iter().any(|p| p.id == preset.id));
+        store.delete_markdown_preset(preset.id).unwrap();
         // Templates, saved and used through the server.
         let template = store.save_board_template(project.id.clone(), "Desktop template".into()).unwrap();
         assert!(store.templates().unwrap().iter().any(|t| t.id == template.id), "reads see the new template");

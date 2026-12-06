@@ -163,7 +163,11 @@ const dayString = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
 const today = () => dayString(new Date());
 const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const daysFromToday = (s) => Math.round((parseDay(s) - parseDay(today())) / 86400000);
+// A due date can be TBD: decided later, but not "no date".
+const TBD = 'TBD';
+const isDay = (s) => !!s && s !== TBD;
 function shortDay(s) {
+  if (s === TBD) return TBD;
   const n = daysFromToday(s);
   if (n === 0) return 'Today';
   if (n === 1) return 'Tomorrow';
@@ -173,7 +177,7 @@ function shortDay(s) {
   return d.toLocaleDateString(undefined, sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 function dueTone(t) {
-  if (!t.due_date) return 0;
+  if (!isDay(t.due_date)) return 0;
   if (t.status === 'done') return 1;
   const n = daysFromToday(t.due_date);
   return n < 0 ? 3 : n <= 1 ? 2 : 1;
@@ -514,8 +518,8 @@ function listHTML(p, lanes) {
 
 function homeHTML() {
   const open = D.tasks.filter((t) => t.status !== 'done' && I.project.get(t.project_id) && !I.project.get(t.project_id).archived);
-  const overdue = open.filter((t) => t.due_date && daysFromToday(t.due_date) < 0).sort((a, b) => a.due_date.localeCompare(b.due_date));
-  const week = open.filter((t) => t.due_date && daysFromToday(t.due_date) >= 0 && daysFromToday(t.due_date) <= 7).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const overdue = open.filter((t) => isDay(t.due_date) && daysFromToday(t.due_date) < 0).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const week = open.filter((t) => isDay(t.due_date) && daysFromToday(t.due_date) >= 0 && daysFromToday(t.due_date) <= 7).sort((a, b) => a.due_date.localeCompare(b.due_date));
   const doing = open.filter((t) => t.status === 'doing');
   const doneWeek = D.tasks.filter((t) => t.status === 'done' && t.completed_at && Date.now() - t.completed_at < 7 * 86400000);
   const tile = (n, what, icon, color) => `<div class="tile"><span class="num" style="color:${n && color ? color : 'inherit'}">${n}</span><span class="what">${ic(icon, 's13')}${what}</span></div>`;
@@ -541,7 +545,7 @@ function overviewHTML(p) {
   const tasks = tasksOf(p.id);
   const count = (s) => tasks.filter((t) => t.status === s).length;
   const done = count('done');
-  const overdue = tasks.filter((t) => t.status !== 'done' && t.due_date && daysFromToday(t.due_date) < 0);
+  const overdue = tasks.filter((t) => t.status !== 'done' && isDay(t.due_date) && daysFromToday(t.due_date) < 0);
   const tile = (n, what, s) => `<button class="tile" data-act="go" data-page="work"><span class="num">${n}</span><span class="what">${statusIcon(s)}${what}</span></button>`;
   const modules = modulesOf(p.id).map((m) => {
     const mt = tasks.filter((t) => t.module_id === m.id);
@@ -610,7 +614,7 @@ function renderPanel() {
       <span class="k">Status</span><button class="prop" data-act="pick-lane">${statusIcon(t.status)}${esc(lane?.name)}</button>
       <span class="k">Priority</span><button class="prop ${t.priority === 'none' ? 'placeholder' : ''}" data-act="pick-priority">${prioIcon(t.priority)}${PRIORITY_NAME[t.priority]}</button>
       <span class="k">Type</span><button class="prop" data-act="pick-kind">${kindIcon(t.kind)}${KIND_NAME[t.kind]}</button>
-      <span class="k">Due date</span><label class="prop ${t.due_date ? '' : 'placeholder'}">${ic('calendar', 's13')}<input type="date" value="${t.due_date || ''}" data-change="due" aria-label="Due date">${t.due_date ? `<span style="color:${dueTone(t) === 3 ? 'var(--red)' : 'var(--text-3)'};font-size:12px">${shortDay(t.due_date)}</span>` : ''}</label>
+      <span class="k">Due date</span><span class="due-row"><label class="prop ${t.due_date ? '' : 'placeholder'}">${ic('calendar', 's13')}<input type="date" value="${isDay(t.due_date) ? t.due_date : ''}" data-change="due" aria-label="Due date">${t.due_date ? `<span style="color:${dueTone(t) === 3 ? 'var(--red)' : 'var(--text-3)'};font-size:12px">${shortDay(t.due_date)}</span>` : ''}</label><button class="prop tbd ${t.due_date === TBD ? 'on' : ''}" data-act="due-tbd" title="To be decided: no date yet, but not forgotten" aria-pressed="${t.due_date === TBD}">TBD</button></span>
       <span class="k">Module</span><button class="prop ${module ? '' : 'placeholder'}" data-act="pick-module">${ic('package', 's13')}${module ? esc(module.name) : 'None'}</button>
       <span class="k">Labels</span><button class="prop ${labels.length ? '' : 'placeholder'}" data-act="pick-labels">${labels.length ? labels.map(labelChip).join('') : `${ic('tag', 's13')}None`}</button>
     </div>
@@ -704,6 +708,48 @@ function markdown(text) {
     }
   }
   close();
+  return out.join('');
+}
+
+// The export preview: the notes renderer, plus what exports add — front matter, deeper headings,
+// tables, and the work plan's card blocks (HTML the core made, every value in it escaped there).
+function exportPreview(text) {
+  const lines = text.split('\n');
+  const out = [];
+  let i = 0, chunk = [];
+  const flush = () => { if (chunk.length) out.push(markdown(chunk.join('\n'))); chunk = []; };
+  if (lines[0] === '---') {
+    const end = lines.indexOf('---', 1);
+    if (end > 0) {
+      out.push(`<div class="md-props">${lines.slice(1, end).map((l) => { const k = l.indexOf(':'); return `<div><span>${esc(l.slice(0, k))}</span>${esc(l.slice(k + 1).trim())}</div>`; }).join('')}</div>`);
+      i = end + 1;
+    }
+  }
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (line.startsWith('<div class="openboard-work-plan"')) {
+      flush();
+      const block = [line];
+      while (++i < lines.length && lines[i] !== '</div>') block.push(lines[i]);
+      out.push(block.join('') + '</div>');
+    } else if (line.startsWith('|') && lines[i + 1]?.startsWith('|---')) {
+      flush();
+      const cells = (l) => l.slice(1, -1).split(/(?<!\\)\|/).map((c) => inline(c.trim().replace(/\\\|/g, '|')));
+      const head = cells(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].startsWith('|')) rows.push(cells(lines[i++]));
+      i--;
+      out.push(`<table><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`);
+    } else if ((m = line.match(/^(#{4,6})\s+(.*)/))) {
+      flush();
+      out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);
+    } else {
+      chunk.push(line);
+    }
+  }
+  flush();
   return out.join('');
 }
 
@@ -859,7 +905,8 @@ function newTaskHTML() {
         <button class="btn small" data-act="draft-lane">${statusIcon(lane?.status)}${esc(lane?.name)}</button>
         <button class="btn small" data-act="draft-priority">${prioIcon(d.priority)}${PRIORITY_NAME[d.priority]}</button>
         <button class="btn small" data-act="draft-kind">${kindIcon(d.kind, 14)}${KIND_NAME[d.kind]}</button>
-        <label class="btn small">${ic('calendar', 's13')}<input type="date" value="${d.due_date}" data-change="draft-due" style="border:0;background:none;outline:none;max-width:130px" aria-label="Due date"></label>
+        <label class="btn small">${ic('calendar', 's13')}<input type="date" value="${isDay(d.due_date) ? d.due_date : ''}" data-change="draft-due" style="border:0;background:none;outline:none;max-width:130px" aria-label="Due date"></label>
+        <button class="btn small ${d.due_date === TBD ? 'on' : ''}" data-act="draft-tbd" aria-pressed="${d.due_date === TBD}" title="Due date to be decided">TBD</button>
         <button class="btn small" data-act="draft-module">${ic('package', 's13')}${module ? esc(module.name) : 'Module'}</button>
         <button class="btn small" data-act="draft-labels">${labels.length ? labels.map((l) => `<i class="dot" style="width:7px;height:7px;border-radius:50%;background:${tokenVar(l.color)}"></i>${esc(l.name)}`).join(' ') : `${ic('tag', 's13')}Labels`}</button>
       </div>
@@ -1239,59 +1286,161 @@ const shareActions = {
 
 /* ---------- Markdown export ---------- */
 
-// The details each work item can show, and the rest of the file; the keys are MarkdownOptions fields.
+// The options' keys are MarkdownOptions fields (core/src/markdown.rs).
 const MD_DETAILS = [['ids', 'Id'], ['lane', 'Lane'], ['priority', 'Priority'], ['kind', 'Type'], ['labels', 'Labels'], ['due', 'Due date'], ['notes', 'Notes'], ['created', 'Created'], ['completed', 'Completed']];
-const MD_PARTS = [['summary', 'Summary line'], ['board_notes', 'Board notes'], ['module_descriptions', 'Module descriptions'], ['include_done', 'Done items'], ['include_archived', 'Archived items']];
-const MD_DEFAULTS = { ids: true, lane: true, priority: true, kind: true, labels: true, due: true, notes: true, created: false, completed: false, summary: true, board_notes: true, module_descriptions: true, include_done: true, include_archived: false, checklist: false };
+const MD_PARTS = [['summary', 'Summary line'], ['board_notes', 'Board notes'], ['module_descriptions', 'Module descriptions'], ['progress', 'Progress per module'], ['include_done', 'Done items'], ['include_archived', 'Archived items'], ['strike_done', 'Strike through done'], ['mark_overdue', 'Mark overdue'], ['front_matter', 'Front matter (Obsidian)']];
+const MD_LAYOUTS = [['sections', 'Sections'], ['checklist', 'Checklist'], ['table', 'Table'], ['work_plan', 'Work plan']];
+const MD_GROUPS = [['module', 'Module'], ['lane', 'Lane'], ['module_lane', 'Module, then lane'], ['none', 'None']];
+const MD_SORTS = [['board', 'Board order'], ['priority', 'Priority'], ['due', 'Due date']];
+const MD_RANGES = [['', 'Any time'], ['this_week', 'This week'], ['next_week', 'Next week'], ['this_month', 'This month'], ['next_30_days', 'Next 30 days'], ['overdue', 'Overdue'], ['custom', 'Custom…']];
+const MD_MAX = [[0, 'All'], [3, '3'], [5, '5'], [10, '10'], [20, '20']];
+const MD_DEFAULTS = {
+  ids: true, lane: true, priority: true, kind: true, labels: true, due: true, notes: true, created: false, completed: false,
+  summary: true, board_notes: true, module_descriptions: true, include_done: true, include_archived: false, checklist: false,
+  layout: 'sections', group_by: 'module', sort: 'board', progress: true, modules: [], due_from: '', due_to: '', due_range: '',
+  include_tbd: true, include_undated: true, max_per_group: 0, front_matter: false, strike_done: true, mark_overdue: true, heading_level: 1,
+};
+// Saved choices from 0.2.5 had only the checklist flag; modules are per board, so they aren't kept.
+function mdOptions(saved) {
+  const o = { ...MD_DEFAULTS, ...saved, modules: [] };
+  if (!saved?.layout) o.layout = saved?.checklist ? 'checklist' : 'sections';
+  o.group_by ||= 'module'; o.sort ||= 'board';
+  delete o.today; delete o.utc_offset_minutes;
+  return o;
+}
 function markdownChoices() {
-  try { return { ...MD_DEFAULTS, ...JSON.parse(localStorage.getItem('openboard.markdown') || '{}') }; } catch { return { ...MD_DEFAULTS }; }
+  try { return mdOptions(JSON.parse(localStorage.getItem('openboard.markdown') || '{}')); } catch { return mdOptions({}); }
 }
 function openMarkdown(p = project()) {
   if (!p) return;
-  openOverlay('markdown', { pid: p.id, o: markdownChoices(), text: null, shown: 'formatted' });
+  const o = markdownChoices();
+  openOverlay('markdown', { pid: p.id, o, text: null, shown: 'formatted', presets: [], preset: null, custom: !!(o.due_from || o.due_to) && !o.due_range });
   refreshMarkdown();
+  loadPresets();
+}
+async function loadPresets() {
+  const list = await api('markdown_presets').catch(() => null);
+  if (overlay?.kind === 'markdown' && list) { overlay.presets = list; renderOverlay(); }
 }
 let markdownAsked = 0;
 async function refreshMarkdown() {
   if (overlay?.kind !== 'markdown') return;
   const { pid, o } = overlay;
-  localStorage.setItem('openboard.markdown', JSON.stringify(o));
+  localStorage.setItem('openboard.markdown', JSON.stringify({ ...o, modules: [] }));
   const asked = ++markdownAsked;
-  const body = await api('markdown', { project_id: pid, options: { ...o, today: today(), utc_offset_minutes: -new Date().getTimezoneOffset() } }).catch(() => null);
-  if (asked !== markdownAsked || overlay?.kind !== 'markdown' || !body) return;
-  overlay.text = body.markdown;
+  const options = { ...o, checklist: o.layout === 'checklist', today: today(), utc_offset_minutes: -new Date().getTimezoneOffset() };
+  const response = await fetch('/api/call', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'markdown', project_id: pid, options }) }).catch(() => null);
+  const body = await response?.json().catch(() => null);
+  if (asked !== markdownAsked || overlay?.kind !== 'markdown') return;
+  if (response?.status === 401) { showLogin(); return; }
+  overlay.error = response?.ok ? null : (body?.error || 'The server can’t be reached.');
+  if (response?.ok) overlay.text = body.markdown;
   renderOverlay();
 }
+// Any change to the choices: the preset no longer describes them.
+function mdChanged() { overlay.preset = null; refreshMarkdown(); }
+
 function markdownHTML() {
   const o = overlay, p = I.project.get(o.pid), c = o.o;
-  const boxes = (list) => list.map(([k, label]) => `<label class="check"><input type="checkbox" ${c[k] ? 'checked' : ''} data-change="md-option" data-k="${k}">${label}</label>`).join('');
-  const seg = (key, options, value) => `<div class="seg">${options.map(([v, label]) => `<button class="${value === v ? 'on' : ''}" data-act="${key}" data-v="${v}">${label}</button>`).join('')}</div>`;
-  const preview = o.text == null ? '<p class="hint">Loading…</p>'
-    : o.shown === 'text' ? `<pre class="md-text">${esc(o.text)}</pre>` : `<div class="md md-formatted">${markdown(o.text)}</div>`;
+  const box = (k, label, checked, change = 'md-option') => `<label class="check"><input type="checkbox" ${checked ? 'checked' : ''} data-change="${change}" data-k="${esc(k)}">${esc(label)}</label>`;
+  const boxes = (list) => list.map(([k, label]) => box(k, label, c[k])).join('');
+  const seg = (act, options, value) => `<div class="seg wrap">${options.map(([v, label]) => `<button class="${String(value) === String(v) ? 'on' : ''}" data-act="${act}" data-v="${v}">${label}</button>`).join('')}</div>`;
+  const modules = modulesOf(o.pid);
+  const loose = tasksOf(o.pid).some((t) => !t.module_id || !I.module.get(t.module_id));
+  const picked = (id) => !c.modules.length || c.modules.includes(id);
+  const moduleBoxes = [...modules.map((m) => box(m.id, m.name, picked(m.id), 'md-module')), (loose || !modules.length) ? box('', 'No module', picked(''), 'md-module') : ''].join('');
+  const range = o.custom ? 'custom' : c.due_range;
+  const presets = (o.presets || []).map((x) => `<button class="${o.preset === x.id ? 'on' : ''}" data-act="md-preset" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('');
+  const chosen = (o.presets || []).find((x) => x.id === o.preset);
+  const preview = o.error ? `<p class="hint" style="color:var(--red)">${esc(o.error)}</p>`
+    : o.text == null ? '<p class="hint">Loading…</p>'
+    : o.shown === 'text' ? `<pre class="md-text">${esc(o.text)}</pre>` : `<div class="md md-formatted">${exportPreview(o.text)}</div>`;
   return `<div class="sheet md-sheet" role="dialog" aria-label="Export ${esc(p?.name || '')} as Markdown">
     <div class="sheet-head">${ic('file-text')}<h2>Export ${esc(p?.name || '')} as Markdown</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
-    <div class="sheet-body">
-      <p style="margin:0;color:var(--text-2)">The board’s work items grouped by module, in board order. Pick what goes in the file.</p>
-      <div class="settings-group">
-        <div class="formline acc-form"><span>Each work item shows</span><div class="checks">${boxes(MD_DETAILS)}</div></div>
-        <div class="formline acc-form"><span>Also include</span><div class="checks">${boxes(MD_PARTS)}</div></div>
-        <div class="formline"><span class="k">Work items as</span>${seg('md-layout', [['sections', 'Sections'], ['checklist', 'Checklist']], c.checklist ? 'checklist' : 'sections')}</div>
+    <div class="md-columns">
+      <div class="sheet-body md-options">
+        <div class="md-presets"><span class="settings-title" style="margin:0">Presets</span>
+          <div class="seg wrap">${presets}</div>
+          <div class="md-preset-actions"><button class="btn small" data-act="md-save-preset">${ic('plus', 's13')}Save as preset…</button>${chosen && !chosen.builtin ? `<button class="btn small danger" data-act="md-delete-preset">${ic('trash-2', 's13')}Delete ${esc(chosen.name)}</button>` : ''}</div>
+        </div>
+        <div class="settings-group">
+          <div class="formline md-line"><span class="k">Layout</span>${seg('md-layout', MD_LAYOUTS, c.layout)}</div>
+          <div class="formline md-line"><span class="k">Group by</span>${seg('md-group', MD_GROUPS, c.group_by)}</div>
+          <div class="formline md-line"><span class="k">Sort</span>${seg('md-sort', MD_SORTS, c.sort)}</div>
+          <div class="formline md-line"><span class="k">Most per group</span>${seg('md-max', MD_MAX, MD_MAX.some(([v]) => v === c.max_per_group) ? c.max_per_group : 'other')}</div>
+          <div class="formline md-line"><span class="k">Headings start at</span>${seg('md-heading', [[1, 'H1'], [2, 'H2'], [3, 'H3']], c.heading_level)}</div>
+        </div>
+        <div class="settings-group">
+          <div class="formline md-line"><span class="k">Due</span>${seg('md-range', MD_RANGES, range)}</div>
+          ${o.custom ? `<div class="formline md-line"><span class="k">From – to</span><span class="md-dates"><input type="date" class="field" value="${esc(c.due_from)}" data-change="md-from" aria-label="Due from"><span>–</span><input type="date" class="field" value="${esc(c.due_to)}" data-change="md-to" aria-label="Due to"></span></div>` : ''}
+          <div class="formline acc-form"><span>Also keep work items</span><div class="checks">${box('include_tbd', 'Due TBD', c.include_tbd)}${box('include_undated', 'With no due date', c.include_undated)}</div></div>
+        </div>
+        ${modules.length ? `<div class="settings-group"><div class="formline acc-form"><span>Modules</span><div class="checks">${moduleBoxes}</div></div></div>` : ''}
+        <div class="settings-group">
+          <div class="formline acc-form"><span>Each work item shows</span><div class="checks">${boxes(MD_DETAILS)}</div></div>
+          <div class="formline acc-form"><span>Also include</span><div class="checks">${boxes(MD_PARTS)}</div></div>
+        </div>
       </div>
-      <div class="md-preview-head"><span class="settings-title" style="margin:0">Preview</span><span class="grow"></span>${seg('md-shown', [['formatted', 'Formatted'], ['text', 'Text']], o.shown)}</div>
-      <div class="md-preview">${preview}</div>
+      <div class="md-preview-col">
+        <div class="md-preview-head"><span class="settings-title" style="margin:0">Preview</span><span class="grow"></span>${seg('md-shown', [['formatted', 'Formatted'], ['text', 'Text']], o.shown)}</div>
+        <div class="md-preview">${preview}</div>
+      </div>
     </div>
     <div class="sheet-foot"><button class="btn" data-act="md-copy" ${o.text == null ? 'disabled' : ''}>${ic('copy', 's13')}Copy</button><span class="grow"></span><button class="btn primary" data-act="md-save" ${o.text == null ? 'disabled' : ''}>${ic('download', 's13')}Download .md</button></div>
   </div>`;
 }
 const markdownActions = {
-  'md-layout': (el) => { overlay.o.checklist = el.dataset.v === 'checklist'; refreshMarkdown(); },
+  'md-layout': (el) => { overlay.o.layout = el.dataset.v; mdChanged(); },
+  'md-group': (el) => { overlay.o.group_by = el.dataset.v; mdChanged(); },
+  'md-sort': (el) => { overlay.o.sort = el.dataset.v; mdChanged(); },
+  'md-heading': (el) => { overlay.o.heading_level = Number(el.dataset.v); mdChanged(); },
+  'md-max': async (el) => {
+    let n = el.dataset.v === 'other' ? null : Number(el.dataset.v);
+    if (n == null) return;
+    overlay.o.max_per_group = n; mdChanged();
+  },
+  'md-range': (el) => {
+    const v = el.dataset.v, o = overlay.o;
+    overlay.custom = v === 'custom';
+    o.due_range = overlay.custom ? '' : v;
+    if (!overlay.custom) { o.due_from = ''; o.due_to = ''; }
+    mdChanged();
+  },
   'md-shown': (el) => { overlay.shown = el.dataset.v; renderOverlay(); },
+  'md-preset': (el) => {
+    const x = overlay.presets.find((p) => p.id === el.dataset.id);
+    if (!x) return;
+    overlay.o = mdOptions(x.options);
+    overlay.custom = !!(overlay.o.due_from || overlay.o.due_to) && !overlay.o.due_range;
+    refreshMarkdown();
+    overlay.preset = x.id;
+  },
+  'md-save-preset': async () => {
+    const state = overlay;
+    const chosen = (state.presets || []).find((x) => x.id === state.preset && !x.builtin);
+    const name = await ask('Save as preset', { value: chosen?.name || '', placeholder: 'Weekly status', ok: 'Save' });
+    if (name) {
+      const saved = await api('save_markdown_preset', { name, options: { ...state.o, checklist: state.o.layout === 'checklist', modules: [] } }).catch(() => null);
+      if (saved) { toast(`Saved the preset ${saved.name}`); state.preset = saved.id; }
+    }
+    overlay = state; render(); loadPresets();
+  },
+  'md-delete-preset': async () => {
+    const state = overlay;
+    const chosen = state.presets.find((x) => x.id === state.preset);
+    if (chosen && await ask(`Delete ${chosen.name}?`, { text: 'The preset goes, on every device. Your exports stay as they are.', ok: 'Delete', danger: true, input: false })) {
+      await api('delete_markdown_preset', { id: chosen.id }).catch(() => null);
+      state.preset = null;
+    }
+    overlay = state; render(); loadPresets();
+  },
   'md-copy': async () => {
     try { await navigator.clipboard.writeText(overlay.text); toast('Markdown copied'); } catch { toast('The browser didn’t allow copying. Download it instead.', true); }
   },
   'md-save': async () => {
     const p = I.project.get(overlay.pid);
-    const name = `${(p?.name || 'Board').replace(/[\\/:*?"<>|]/g, '')}.md`;
+    const plan = overlay.o.layout === 'work_plan' ? ' work plan' : '';
+    const name = `${(p?.name || 'Board').replace(/[\\/:*?"<>|]/g, '')}${plan}.md`;
     const blob = new Blob([overlay.text], { type: 'text/markdown' });
     const file = new File([blob], name, { type: 'text/markdown' });
     if (phone() && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
@@ -1302,6 +1451,24 @@ const markdownActions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
 };
+function markdownChange(el) {
+  const o = overlay.o;
+  switch (el.dataset.change) {
+    case 'md-option': o[el.dataset.k] = el.checked; break;
+    case 'md-module': {
+      const all = [...modulesOf(overlay.pid).map((m) => m.id), ''];
+      let picked = o.modules.length ? [...o.modules] : all;
+      picked = el.checked ? [...new Set([...picked, el.dataset.k])] : picked.filter((id) => id !== el.dataset.k);
+      o.modules = all.every((id) => picked.includes(id)) ? [] : picked;
+      break;
+    }
+    case 'md-from': o.due_from = el.value; break;
+    case 'md-to': o.due_to = el.value; break;
+    default: return false;
+  }
+  mdChanged();
+  return true;
+}
 
 /* ---------- Templates ---------- */
 
@@ -1763,6 +1930,8 @@ const A = {
   'close-panel': () => closePanel(),
   'task-menu': (el) => taskMenu(el, I.task.get(view.task)),
   'panel-tab': (el) => { saveOpenFields(); view.panelTab = el.dataset.v; if (view.panelTab === 'history') loadHistory(view.task); renderPanel(); },
+  'due-tbd': () => { const t = I.task.get(view.task); if (t) updateTask(t.id, { due_date: t.due_date === TBD ? null : TBD }); },
+  'draft-tbd': () => { overlay.draft.due_date = overlay.draft.due_date === TBD ? '' : TBD; renderOverlay(); },
   'edit-notes': (el, e) => {
     if (e.target.closest('a, input')) return;
     editingNotes = true; renderPanel();
@@ -1894,12 +2063,12 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
+  if (overlay?.kind === 'markdown' && markdownChange(el)) return;
   switch (el.dataset.change) {
     case 'due': updateTask(view.task, { due_date: el.value || null }); break;
     case 'draft-due': overlay.draft.due_date = el.value; break;
     case 'toggle': setSetting(el.dataset.k, el.checked); break;
     case 'share-done': overlay.draft.done = el.checked; break;
-    case 'md-option': overlay.o[el.dataset.k] = el.checked; refreshMarkdown(); break;
     case 'share-field': { const f = overlay.draft.fields; const i = f.indexOf(el.dataset.k); if (el.checked && i < 0) f.push(el.dataset.k); if (!el.checked && i >= 0) f.splice(i, 1); break; }
   }
 });

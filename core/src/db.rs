@@ -20,6 +20,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_history,
     add_task_archive,
     add_templates,
+    add_markdown_presets,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -254,6 +255,11 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
         ",
     )?;
     Ok(())
+}
+
+/// Saved Markdown export choices (see markdown.rs).
+fn add_markdown_presets(conn: &Connection) -> Result<(), CoreError> {
+    crate::markdown::create_preset_table(conn)
 }
 
 /// Board and module templates, kept apart from the projects (see templates.rs).

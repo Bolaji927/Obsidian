@@ -153,13 +153,28 @@ listed in the web app under **Templates** (⌘K, or the Projects list) and in th
 
 **Export Markdown** in a project's menu (Ctrl Alt M, or ⌘K in the web app) writes the board as a
 Markdown file: the project's name, then each module as a heading with its work items in board order,
-then the work items in no module. Tick what each work item shows (id, lane, priority, type, labels,
-due date, notes, created and completed days) and what else goes in (a summary line, the board's
-notes, module descriptions, done items, archived items), and choose **Sections** (a heading per work
-item, its details, then its notes) or **Checklist** (one `- [ ]` line each, ticked when done). The
-preview updates as you tick; **Save .md…** (desktop) or **Download .md** (web) writes the file, and
-**Copy** puts it on the clipboard. Your choices are kept for next time. Agents use `export_markdown`,
-and the command `openboard markdown WEB --details id,lane,notes --out board.md`.
+then the work items in no module. The preview updates as you choose:
+
+- **Layout**: **Sections** (a heading per work item, its details, then its notes), **Checklist** (one
+  `- [ ]` line each, ticked when done), **Table** (a table per module), or **Work plan**: task cards
+  three to a row under each module's heading, with a priority stripe, lane, chips and a line of notes
+  (HTML, which Obsidian, GitHub and most Markdown viewers show as cards).
+- **Group by** module, lane, module then lane, or nothing; **sort** in board order, by priority, or
+  by due date. Module headings show "3 of 8 done".
+- **Due**: any time, this week, next week, this month, the next 30 days, overdue, or a custom range.
+  Work items due **TBD** and those with no date can be kept or left out.
+- **Modules** to include, and the **most per group** (3, 5, 10, 20, or all).
+- What each work item shows (id, lane, priority, type, labels, due date, notes, created and completed
+  days) and what else goes in (a summary line, progress, the board's notes, module descriptions,
+  done and archived items, done items struck out, overdue marked, front matter for Obsidian).
+- **Presets**: Full board, Work plan, Due this week and Checklist, plus your own (**Save preset**).
+
+**Save .md…** (desktop) or **Download .md** (web) writes the file, and **Copy** puts it on the
+clipboard. Your choices are kept for next time. Agents use `export_markdown`, and the command
+`openboard markdown WEB --preset "Work plan" --range next_30_days --out plan.md`.
+
+Due dates can also be **TBD**: a date still to be decided. Pick TBD next to the date in a work item's
+panel; it shows on cards and can be filtered in or out of a Markdown export.
 
 ### Read-only share links
 

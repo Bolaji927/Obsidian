@@ -1,7 +1,7 @@
 import { ScrollView, Switch, Slider, TextEdit } from "std-widgets.slint";
 import { Theme, Colors, Tokens } from "theme.slint";
 import { Icons } from "icons.slint";
-import { App, Api, SearchHit, MarkdownChoice } from "data.slint";
+import { App, Api, SearchHit, MarkdownChoice, MarkdownPick, MarkdownPresetItem } from "data.slint";
 import { Icon, ProjectGlyph, Button, IconButton, KindIcon, PriorityIcon, StatusIcon, Segmented, InlineField, PopupSurface, MenuRow, EmptyText } from "components.slint";
 
 // A dimmed backdrop; a click on it closes the sheet.
@@ -1101,7 +1101,66 @@ component CheckRows inherits VerticalLayout {
     }
 }
 
-// Export the open board as Markdown: pick what goes in, see the file, save or copy it.
+// A preset to start the export from; saved ones have an x to delete them.
+component PresetChip inherits Rectangle {
+    in property <MarkdownPresetItem> preset;
+    height: 26px;
+    border-radius: 13px;
+    background: preset.on ? Theme.accent : touch.has-hover ? Theme.hover : Theme.control;
+    border-width: preset.on ? 0 : 1px;
+    border-color: Theme.control-border;
+    accessible-role: button;
+    accessible-label: preset.name;
+    accessible-action-default => { Api.markdown-apply-preset(preset.id); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Api.markdown-apply-preset(preset.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: preset.builtin ? 11px : 4px;
+        spacing: 2px;
+        Text {
+            text: preset.name;
+            color: preset.on ? white : Theme.text;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+
+        if !preset.builtin: IconButton {
+            icon: Icons.x;
+            size: 20px;
+            icon-size: 10px;
+            tint: preset.on ? white : Theme.text-2;
+            tooltip: "Delete preset";
+            y: (parent.height - self.height) / 2;
+            clicked => { Api.markdown-delete-preset(preset.id); }
+        }
+    }
+}
+
+// One labeled row of segments.
+component PickRow inherits VerticalLayout {
+    in property <MarkdownPick> pick;
+    spacing: 5px;
+    if pick.label != "": FieldLabel {
+        text: pick.label;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            options: pick.options;
+            selected: pick.selected;
+            width: min(410px, pick.options.length * 100px);
+            changed-to(i) => { Api.markdown-pick(pick.key, pick.values[i]); }
+        }
+    }
+}
+
+// Export the open board as Markdown: pick a preset or the layout, filters, and details; see the
+// file; save or copy it.
 export component MarkdownSheet inherits Rectangle {
     Scrim {
         dismissed => { App.markdown-open = false; }
@@ -1109,65 +1168,156 @@ export component MarkdownSheet inherits Rectangle {
 
     Sheet {
         x: (parent.width - self.width) / 2;
-        y: 40px;
-        width: min(660px, parent.width - 60px);
-        height: min(720px, parent.height - 60px);
+        y: 30px;
+        width: min(1100px, parent.width - 60px);
+        height: parent.height - 60px;
         title: "Export " + App.markdown-project + " as Markdown";
         close => { App.markdown-open = false; }
 
-        Text {
-            text: "The board's work items grouped by module, in board order. Pick what goes in the file.";
-            color: Theme.text-2;
-            font-size: 12.5px;
-            wrap: word-wrap;
-        }
-
-        FieldLabel {
-            text: "Each work item shows";
-        }
-
-        CheckRows {
-            rows: App.markdown-detail-rows;
-        }
-
-        FieldLabel {
-            text: "Also include";
-        }
-
-        CheckRows {
-            rows: App.markdown-part-rows;
-        }
-
         HorizontalLayout {
-            spacing: 12px;
-            FieldLabel {
-                text: "Work items as";
-                vertical-alignment: center;
-            }
-
-            Segmented {
-                options: ["Sections", "Checklist"];
-                selected: App.markdown-checklist ? 1 : 0;
-                width: 200px;
-                changed-to(i) => { Api.markdown-choice("checklist", i == 1); }
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-        }
-
-        FieldLabel {
-            text: "Preview";
-        }
-
-        preview := TextEdit {
+            spacing: 18px;
             vertical-stretch: 1;
-            min-height: 160px;
-            read-only: true;
-            font-size: 12px;
-            text: App.markdown-preview;
-            wrap: word-wrap;
+            ScrollView {
+                width: 440px;
+                VerticalLayout {
+                    padding-right: 16px;
+                    spacing: 12px;
+                    alignment: start;
+                    FieldLabel {
+                        text: "Presets";
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        for row in App.markdown-preset-rows: HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            for p in row: PresetChip {
+                                preset: p;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        preset-name := InlineField {
+                            placeholder: "Name these choices…";
+                            accepted(text) => {
+                                if text != "" {
+                                    Api.markdown-save-preset(text);
+                                    self.text = "";
+                                }
+                            }
+                        }
+
+                        Button {
+                            text: "Save preset";
+                            has-icon: true;
+                            icon: Icons.circle-plus;
+                            clicked => {
+                                if preset-name.text != "" {
+                                    Api.markdown-save-preset(preset-name.text);
+                                    preset-name.text = "";
+                                }
+                            }
+                        }
+                    }
+
+                    for p in App.markdown-picks: PickRow {
+                        pick: p;
+                    }
+
+                    FieldLabel {
+                        text: "Due";
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        for p in App.markdown-range-picks: PickRow {
+                            pick: p;
+                        }
+                    }
+
+                    if App.markdown-custom: HorizontalLayout {
+                        spacing: 8px;
+                        InlineField {
+                            text: App.markdown-from;
+                            placeholder: "From YYYY-MM-DD";
+                            horizontal-stretch: 1;
+                            changed text => {
+                                if self.text.character-count == 0 || self.text.character-count == 10 {
+                                    Api.markdown-pick("due_from", self.text);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "to";
+                            color: Theme.text-2;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
+
+                        InlineField {
+                            text: App.markdown-to;
+                            placeholder: "To YYYY-MM-DD";
+                            horizontal-stretch: 1;
+                            changed text => {
+                                if self.text.character-count == 0 || self.text.character-count == 10 {
+                                    Api.markdown-pick("due_to", self.text);
+                                }
+                            }
+                        }
+                    }
+
+                    FieldLabel {
+                        text: "Also keep work items";
+                    }
+
+                    CheckRows {
+                        rows: App.markdown-due-rows;
+                    }
+
+                    FieldLabel {
+                        text: "Modules";
+                    }
+
+                    CheckRows {
+                        rows: App.markdown-module-rows;
+                    }
+
+                    FieldLabel {
+                        text: "Each work item shows";
+                    }
+
+                    CheckRows {
+                        rows: App.markdown-detail-rows;
+                    }
+
+                    FieldLabel {
+                        text: "Also include";
+                    }
+
+                    CheckRows {
+                        rows: App.markdown-part-rows;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+                FieldLabel {
+                    text: "Preview";
+                }
+
+                preview := TextEdit {
+                    vertical-stretch: 1;
+                    read-only: true;
+                    font-size: 12px;
+                    text: App.markdown-preview;
+                    wrap: word-wrap;
+                }
+            }
         }
 
         HorizontalLayout {

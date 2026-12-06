@@ -292,6 +292,9 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             s.edit_task(&ui, &id, |t| t.due_date = Some(day));
         }
     });
+    on!(on_set_due_tbd, |s, ui, id: SharedString| {
+        s.edit_task(&ui, &id, |t| t.due_date = Some(openboard_core::TBD.into()));
+    });
     on!(on_clear_due, |s, ui, id: SharedString| {
         s.edit_task(&ui, &id, |t| t.due_date = None);
     });
@@ -586,6 +589,18 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_markdown_choice, |s, ui, key: SharedString, on: bool| {
         s.set_markdown_choice(&key, on);
+    });
+    on!(on_markdown_pick, |s, ui, key: SharedString, value: SharedString| {
+        s.set_markdown_pick(&key, &value);
+    });
+    on!(on_markdown_apply_preset, |s, ui, id: SharedString| {
+        s.apply_markdown_preset(&ui, &id);
+    });
+    on!(on_markdown_save_preset, |s, ui, name: SharedString| {
+        s.save_markdown_preset(&ui, &name);
+    });
+    on!(on_markdown_delete_preset, |s, ui, id: SharedString| {
+        s.delete_markdown_preset(&ui, &id);
     });
     on!(on_save_markdown, |s, ui| {
         s.save_markdown(&ui);

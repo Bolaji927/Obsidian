@@ -462,7 +462,8 @@ export component Segmented inherits Rectangle {
     border-color: Theme.control-border;
     property <length> segment: (self.width - 4px) / max(1, options.length);
     Rectangle {
-        x: 2px + segment * selected;
+        visible: selected >= 0;
+        x: 2px + segment * max(0, selected);
         y: 2px;
         width: segment;
         height: parent.height - 4px;
