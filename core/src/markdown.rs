@@ -1005,7 +1005,7 @@ fn priority_color(priority: Priority) -> &'static str {
     }
 }
 
-fn priority_mark(priority: Priority) -> &'static str {
+pub(crate) fn priority_mark(priority: Priority) -> &'static str {
     match priority {
         Priority::Urgent => "‼",
         Priority::High => "▲",
@@ -1016,7 +1016,7 @@ fn priority_mark(priority: Priority) -> &'static str {
 }
 
 /// A label color token as the apps draw it; a `#RRGGBB` color passes through.
-fn token_hex(token: &str) -> String {
+pub(crate) fn token_hex(token: &str) -> String {
     let hex = match token {
         "indigo" => "#5856D6",
         "blue" => "#007AFF",
@@ -1035,7 +1035,7 @@ fn token_hex(token: &str) -> String {
     hex.to_string()
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -1097,7 +1097,7 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn plural(count: usize, word: &str) -> String {
+pub(crate) fn plural(count: usize, word: &str) -> String {
     if count == 1 { format!("1 {word}") } else { format!("{count} {word}s") }
 }
 

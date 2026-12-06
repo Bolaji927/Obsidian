@@ -38,6 +38,9 @@ pub struct Planner {
     /// Minutes and whether the timer runs, per work item; and the running entry.
     pub totals: HashMap<String, (i64, bool)>,
     pub running: Option<TimeEntry>,
+    /// The calendar export sheet's choices, and its format: `pdf`, `png`, `grid`, or `agenda`.
+    pub export: openboard_core::CalendarExportOptions,
+    pub export_kind: String,
 }
 
 impl Default for Planner {
@@ -53,6 +56,8 @@ impl Default for Planner {
             to: String::new(),
             totals: HashMap::new(),
             running: None,
+            export: Default::default(),
+            export_kind: "pdf".into(),
         }
     }
 }

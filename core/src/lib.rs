@@ -2,6 +2,7 @@ uniffi::setup_scaffolding!();
 
 pub mod agent;
 mod calendar;
+mod calendar_export;
 pub mod cli;
 mod db;
 mod error;
@@ -16,6 +17,9 @@ mod today;
 mod transfer;
 
 pub use calendar::{CalendarDay, CalendarMonth, month as calendar_month};
+pub use calendar_export::{
+    CalendarExportFormat, CalendarExportOptions, CalendarSource, Paper, export as calendar_export,
+};
 pub use error::CoreError;
 pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions, MarkdownPreset};
 pub use model::{

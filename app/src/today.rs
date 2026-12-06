@@ -450,6 +450,7 @@ impl State {
             || app.get_new_project_open()
             || app.get_settings_open()
             || app.get_markdown_open()
+            || app.get_calexp_open()
             || app.get_theme_open()
             || app.get_checkin_open()
             || app.get_review_open()

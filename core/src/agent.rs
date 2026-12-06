@@ -334,6 +334,30 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "export_calendar",
+        description: "A month (or up to 12) of due dates to print or keep: `page` is an SVG page per month (a wall calendar, landscape A4 by default); `grid` is Markdown with a table per month that reads as a calendar in Obsidian; `agenda` is Markdown with the days that have work items, as a checklist by week. Returns the text; nothing is changed.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "projects": { "type": "array", "items": { "type": "string" }, "description": "Project keys; every active project when left out" },
+                    "month": { "type": "string", "description": "First month, YYYY-MM; this month by default" },
+                    "months": { "type": "integer", "minimum": 1, "maximum": 12 },
+                    "format": { "type": "string", "enum": ["page", "grid", "agenda"] },
+                    "include_done": { "type": "boolean", "description": "Done work items, struck through (default true)" },
+                    "tbd": { "type": "boolean", "description": "List open work items with a TBD due date (default true)" },
+                    "undated": { "type": "boolean", "description": "List open work items with no due date (default false)" },
+                    "show": { "type": "array", "items": { "type": "string", "enum": ["id", "project", "priority", "time"] }, "description": "What each work item shows; default id and project" },
+                    "empty_days": { "type": "boolean", "description": "Agenda: days with nothing due too" },
+                    "front_matter": { "type": "boolean" },
+                    "heading_level": { "type": "integer", "minimum": 1, "maximum": 6 },
+                    "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+                    "paper": { "type": "string", "enum": ["a4", "letter"] }
+                }
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -370,6 +394,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "log_time" => log_time(store, &args),
         "list_time" => list_time(store, &args),
         "export_timesheet" => export_timesheet(store, &args),
+        "export_calendar" => export_calendar(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -892,6 +917,119 @@ fn export_timesheet(store: &ProjectStore, args: &Args) -> Result<Value, CoreErro
     )
 }
 
+fn export_calendar(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    use crate::calendar_export::{CalendarExportFormat, CalendarExportOptions, Paper};
+    let word = |key: &str| args.text(key).map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+    let format = match word("format").as_deref() {
+        None | Some("page") | Some("svg") => CalendarExportFormat::Page,
+        Some("grid") | Some("markdown") | Some("md") => CalendarExportFormat::Grid,
+        Some("agenda") | Some("list") => CalendarExportFormat::Agenda,
+        Some(other) => return Err(CoreError::invalid(format!("No format '{other}'. Use page, grid, or agenda."))),
+    };
+    let mut project_ids = vec![];
+    let mut keys = args.list("projects").unwrap_or_default();
+    keys.extend(args.text("project").filter(|p| !p.trim().is_empty()));
+    for key in &keys {
+        project_ids.push(project_by_key(store, key)?.id);
+    }
+    let months = match args.0.get("months") {
+        None | Some(Value::Null) => 1,
+        Some(value) => value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|v| v.trim().parse().ok()))
+            .filter(|n| (1..=12).contains(n))
+            .ok_or_else(|| CoreError::invalid("months is a number from 1 to 12."))? as u32,
+    };
+    let heading_level = match args.0.get("heading_level") {
+        None | Some(Value::Null) => 1,
+        Some(value) => value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|v| v.trim().parse().ok()))
+            .filter(|n| (1..=6).contains(n))
+            .ok_or_else(|| CoreError::invalid("heading_level is a number from 1 to 6."))? as u32,
+    };
+    let defaults = CalendarExportOptions::default();
+    let boolean = |key: &str, default: bool| args.0.get(key).and_then(Value::as_bool).unwrap_or(default);
+    let (mut show_id, mut show_project, mut show_priority, mut show_time) =
+        (defaults.show_id, defaults.show_project, defaults.show_priority, defaults.show_time);
+    if let Some(show) = args.list("show") {
+        (show_id, show_project, show_priority, show_time) = (false, false, false, false);
+        for item in show {
+            match item.trim().to_ascii_lowercase().as_str() {
+                "id" => show_id = true,
+                "project" => show_project = true,
+                "priority" => show_priority = true,
+                "time" => show_time = true,
+                other => {
+                    return Err(CoreError::invalid(format!(
+                        "Can't show '{other}'. Use id, project, priority, or time."
+                    )));
+                }
+            }
+        }
+    }
+    let landscape = match word("orientation").as_deref() {
+        None | Some("landscape") => !boolean("portrait", false),
+        Some("portrait") => false,
+        Some(other) => return Err(CoreError::invalid(format!("No orientation '{other}'. Use landscape or portrait."))),
+    };
+    let paper = match word("paper").as_deref() {
+        None | Some("a4") => {
+            if boolean("letter", false) {
+                Paper::Letter
+            } else {
+                Paper::A4
+            }
+        }
+        Some("letter") => Paper::Letter,
+        Some(other) => return Err(CoreError::invalid(format!("No paper '{other}'. Use a4 or letter."))),
+    };
+    let options = CalendarExportOptions {
+        format,
+        month: args.text("month").unwrap_or_default().trim().to_string(),
+        months,
+        project_ids,
+        include_done: boolean("include_done", defaults.include_done),
+        tbd: boolean("tbd", defaults.tbd) && !boolean("no_tbd", false),
+        undated: boolean("undated", defaults.undated),
+        show_id,
+        show_project,
+        show_priority,
+        show_time,
+        empty_days: boolean("empty_days", false),
+        front_matter: boolean("front_matter", false),
+        heading_level,
+        landscape,
+        paper,
+        today: String::new(),
+    };
+    let today = crate::markdown::today_utc();
+    let first = if options.month.is_empty() { today[..7].to_string() } else { options.month.clone() };
+    let pages = store.calendar_export(options)?;
+    let mut month_list = vec![];
+    let mut month = first;
+    for _ in 0..months {
+        month_list.push(month.clone());
+        month = next_month(&month);
+    }
+    Ok(match format {
+        CalendarExportFormat::Page => json!({ "format": "page", "months": month_list, "svg": pages }),
+        _ => json!({
+            "format": if format == CalendarExportFormat::Grid { "grid" } else { "agenda" },
+            "months": month_list,
+            "markdown": pages.into_iter().next().unwrap_or_default(),
+        }),
+    })
+}
+
+/// The month after `YYYY-MM`.
+fn next_month(month: &str) -> String {
+    let year: i64 = month.get(..4).and_then(|y| y.parse().ok()).unwrap_or(2000);
+    let number: i64 = month.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+    let index = year * 12 + number;
+    format!("{:04}-{:02}", index.div_euclid(12), index.rem_euclid(12) + 1)
+}
+
 fn parse_priority(text: &str) -> Result<Priority, CoreError> {
     let text = text.trim().to_lowercase();
     let text = if text == "no priority" || text.is_empty() { "none".to_string() } else { text };
@@ -1336,7 +1474,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             let key = name.replace('-', "_");
             match key.as_str() {
                 "all" | "top" | "yes" | "archived" | "checklist" | "no_tbd" | "no_undated" | "no_progress"
-                | "front_matter" | "remove" => {
+                | "front_matter" | "remove" | "undated" | "empty_days" | "portrait" | "letter" => {
                     options.insert(key, json!(true));
                 }
                 "no_done" => {
@@ -1538,6 +1676,21 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             )?;
             options.insert("project".into(), json!(positional[0]));
             "export_timesheet"
+        }
+        "calendar-export" => {
+            for key in &positional {
+                let list = options.entry("projects").or_insert_with(|| json!([]));
+                if let Some(items) = list.as_array_mut() {
+                    items.push(json!(key));
+                }
+            }
+            if let Some(show) = options.remove("show") {
+                options.insert(
+                    "show".into(),
+                    json!(show.as_str().unwrap_or("").split(',').map(str::trim).collect::<Vec<_>>()),
+                );
+            }
+            "export_calendar"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -1991,6 +2144,7 @@ mod tests {
                 "log_time",
                 "list_time",
                 "export_timesheet",
+                "export_calendar",
                 "archive_task",
                 "restore_task"
             ]
@@ -2115,5 +2269,52 @@ mod tests {
         assert_eq!(parse("calendar 2026-12").1, json!({ "month": "2026-12" }));
         assert_eq!(parse("calendar WEB 2026-12").1, json!({ "project": "WEB", "month": "2026-12" }));
         assert_eq!(parse("edit WEB-1 --estimate 4h").1, json!({ "id": "WEB-1", "estimate": "4h" }));
+        assert_eq!(
+            parse(
+                "calendar-export WEB HOME --month 2026-12 --months 2 --format agenda --show id,time --undated --no-done --portrait"
+            ),
+            (
+                "export_calendar",
+                json!({ "projects": ["WEB", "HOME"], "month": "2026-12", "months": "2", "format": "agenda",
+                        "show": ["id", "time"], "undated": true, "include_done": false, "portrait": true })
+            )
+        );
+        assert_eq!(parse("calendar-export --no-tbd --letter").1, json!({ "no_tbd": true, "letter": true }));
+    }
+
+    #[test]
+    fn agents_export_the_calendar() {
+        let store = store();
+        let task = run(&store, "create_task", json!({ "project": "WEB", "title": "Launch day", "due": "2026-12-10" }))
+            .unwrap();
+        let grid = run(&store, "export_calendar", json!({ "projects": ["WEB"], "month": "2026-12", "format": "grid" }))
+            .unwrap();
+        assert_eq!(grid["months"], json!(["2026-12"]));
+        let text = grid["markdown"].as_str().unwrap();
+        assert!(text.starts_with("# December 2026\n"), "{text}");
+        assert!(text.contains(&format!("**10**<br>{} Launch day", task["id"].as_str().unwrap())), "{text}");
+        let agenda = run(
+            &store,
+            "export_calendar",
+            json!({ "month": "2026-12", "months": 2, "format": "agenda", "show": ["time"] }),
+        )
+        .unwrap();
+        assert_eq!(agenda["months"], json!(["2026-12", "2027-01"]));
+        assert!(agenda["markdown"].as_str().unwrap().contains("- [ ] Launch day"));
+        let page =
+            run(&store, "export_calendar", json!({ "month": "2026-12", "orientation": "portrait", "paper": "letter" }))
+                .unwrap();
+        assert_eq!(page["format"], "page");
+        assert!(page["svg"][0].as_str().unwrap().contains(r#"viewBox="0 0 612 792""#));
+        for bad in [
+            json!({ "format": "pdf" }),
+            json!({ "months": 13 }),
+            json!({ "show": ["notes"] }),
+            json!({ "projects": ["NOPE"] }),
+            json!({ "paper": "a3" }),
+            json!({ "month": "December" }),
+        ] {
+            assert!(run(&store, "export_calendar", bad.clone()).is_err(), "{bad}");
+        }
     }
 }

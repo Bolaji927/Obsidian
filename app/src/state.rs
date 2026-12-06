@@ -408,6 +408,7 @@ impl State {
         self.fill_panel(ui);
         self.fill_today(ui);
         self.fill_calendar(ui);
+        self.fill_calendar_export(ui);
         self.fill_time_page(ui);
         self.fill_timer(ui);
         self.apply_theme(ui);

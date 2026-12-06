@@ -246,6 +246,14 @@ export component CalendarPage inherits Rectangle {
             }
 
             Button {
+                text: "Export";
+                has-icon: true;
+                icon: Icons.download;
+                y: (parent.height - self.height) / 2;
+                clicked => { Api.open-calendar-export(); }
+            }
+
+            Button {
                 text: "Done items";
                 has-icon: true;
                 icon: Icons.circle-check-big;

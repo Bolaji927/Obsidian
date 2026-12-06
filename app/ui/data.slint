@@ -379,6 +379,19 @@ export global App {
     in-out property <[TemplateItem]> module-templates;
     // Markdown export: the sheet, its check boxes in rows, the layout, and the preview.
     in-out property <bool> markdown-open: false;
+    // The calendar export sheet: format and months as segments, which projects, what to include, and
+    // a preview (an image of the first page, or the Markdown).
+    in-out property <bool> calexp-open: false;
+    in-out property <string> calexp-title;
+    in-out property <[MarkdownPick]> calexp-picks;
+    in-out property <[[MarkdownChoice]]> calexp-project-rows;
+    in-out property <[[MarkdownChoice]]> calexp-include-rows;
+    in-out property <[[MarkdownChoice]]> calexp-show-rows;
+    in-out property <bool> calexp-is-text;
+    in-out property <string> calexp-text;
+    in-out property <image> calexp-image;
+    in-out property <string> calexp-note;
+    in-out property <string> calexp-save-label;
     in-out property <string> markdown-project;
     in-out property <[[MarkdownChoice]]> markdown-detail-rows;
     in-out property <[[MarkdownChoice]]> markdown-part-rows;
@@ -511,6 +524,11 @@ export global Api {
     callback export-all();
     callback export-project();
     callback open-markdown();
+    callback open-calendar-export();
+    callback calexp-choice(string, bool);
+    callback calexp-pick(string, string);
+    callback calexp-save();
+    callback calexp-copied();
     callback markdown-choice(string, bool);
     callback markdown-pick(string, string);
     callback markdown-apply-preset(string);

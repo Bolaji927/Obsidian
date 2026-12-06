@@ -6,11 +6,13 @@
 
 mod backend;
 mod backup;
+mod calexport;
 mod dates;
 mod icons;
 mod offline;
 mod paths;
 mod planner;
+mod print;
 mod proxy;
 mod settings;
 mod state;
@@ -707,6 +709,22 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         if s.destination.is_some() {
             ui.global::<App>().set_markdown_open(true);
         }
+    });
+    on!(on_open_calendar_export, |s, ui| {
+        s.open_calendar_export(&ui);
+    });
+    on!(on_calexp_choice, |s, ui, key: SharedString, on: bool| {
+        s.calexp_choice(&key, on);
+    });
+    on!(on_calexp_pick, |s, ui, key: SharedString, value: SharedString| {
+        s.calexp_pick(&key, &value);
+    });
+    on!(on_calexp_save, |s, ui| {
+        s.calexp_save(&ui);
+    });
+    on!(on_calexp_copied, |s, ui| {
+        let _ = &s;
+        State::toast(&ui, "Copied the calendar as Markdown.");
     });
     on!(on_markdown_choice, |s, ui, key: SharedString, on: bool| {
         s.set_markdown_choice(&key, on);

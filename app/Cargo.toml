@@ -20,6 +20,10 @@ rfd = "0.18"
 ureq = { version = "3", features = ["json"] }
 # This computer's time zone, sent with the reminder settings so the server's phone reminders keep its time.
 iana-time-zone = "0.1"
+# The calendar export: its SVG pages drawn as PNG, or as the pages of a PDF (already in the build through Slint).
+resvg = { version = "0.49", default-features = false, features = ["text"] }
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs"] }
+flate2 = "1"
 
 # Desktop notifications for reminders (D-Bus on Linux, toasts on Windows).
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]

@@ -1316,6 +1316,8 @@ component Check inherits Rectangle {
 // Rows of check boxes, as wide as the sheet.
 component CheckRows inherits VerticalLayout {
     in property <[[MarkdownChoice]]> rows;
+    // In the calendar export sheet rather than the Markdown one.
+    in property <bool> calendar;
     spacing: 4px;
     for row in rows: HorizontalLayout {
         spacing: 18px;
@@ -1323,7 +1325,13 @@ component CheckRows inherits VerticalLayout {
         for c in row: Check {
             text: c.label;
             checked: c.on;
-            toggled(on) => { Api.markdown-choice(c.key, on); }
+            toggled(on) => {
+                if root.calendar {
+                    Api.calexp-choice(c.key, on);
+                } else {
+                    Api.markdown-choice(c.key, on);
+                }
+            }
         }
     }
 }
@@ -1371,6 +1379,7 @@ component PresetChip inherits Rectangle {
 // One labeled row of segments.
 component PickRow inherits VerticalLayout {
     in property <MarkdownPick> pick;
+    in property <bool> calendar;
     spacing: 5px;
     if pick.label != "": FieldLabel {
         text: pick.label;
@@ -1381,7 +1390,13 @@ component PickRow inherits VerticalLayout {
             options: pick.options;
             selected: pick.selected;
             width: min(410px, pick.options.length * 100px);
-            changed-to(i) => { Api.markdown-pick(pick.key, pick.values[i]); }
+            changed-to(i) => {
+                if root.calendar {
+                    Api.calexp-pick(pick.key, pick.values[i]);
+                } else {
+                    Api.markdown-pick(pick.key, pick.values[i]);
+                }
+            }
         }
     }
 }
@@ -1576,6 +1591,140 @@ export component MarkdownSheet inherits Rectangle {
                 has-icon: true;
                 icon: Icons.download;
                 clicked => { Api.save-markdown(); }
+            }
+        }
+    }
+}
+
+// Export the calendar: a printable page (PDF or PNG), a Markdown grid, or an agenda, with a preview.
+export component CalendarExportSheet inherits Rectangle {
+    Scrim {
+        dismissed => { App.calexp-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 30px;
+        width: min(1100px, parent.width - 60px);
+        height: parent.height - 60px;
+        title: App.calexp-title;
+        close => { App.calexp-open = false; }
+
+        HorizontalLayout {
+            spacing: 18px;
+            vertical-stretch: 1;
+            ScrollView {
+                width: 440px;
+                VerticalLayout {
+                    padding-right: 16px;
+                    spacing: 12px;
+                    alignment: start;
+                    for p in App.calexp-picks: PickRow {
+                        pick: p;
+                        calendar: true;
+                    }
+
+                    if App.calexp-project-rows.length > 0: FieldLabel {
+                        text: "Projects";
+                    }
+                    if App.calexp-project-rows.length > 0: CheckRows {
+                        rows: App.calexp-project-rows;
+                        calendar: true;
+                    }
+
+                    FieldLabel {
+                        text: "Include";
+                    }
+
+                    CheckRows {
+                        rows: App.calexp-include-rows;
+                        calendar: true;
+                    }
+
+                    FieldLabel {
+                        text: "Each work item shows";
+                    }
+
+                    CheckRows {
+                        rows: App.calexp-show-rows;
+                        calendar: true;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    FieldLabel {
+                        text: "Preview";
+                        horizontal-stretch: 1;
+                    }
+
+                    Text {
+                        text: App.calexp-note;
+                        color: Theme.text-3;
+                        font-size: 11.5px;
+                    }
+                }
+
+                if App.calexp-is-text: preview := TextEdit {
+                    vertical-stretch: 1;
+                    read-only: true;
+                    font-size: 12px;
+                    text: App.calexp-text;
+                    wrap: no-wrap;
+                }
+                if !App.calexp-is-text: Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: Theme.dark ? #FFFFFF0A : #0000000A;
+                    Image {
+                        source: App.calexp-image;
+                        width: parent.width - 24px;
+                        height: parent.height - 24px;
+                        image-fit: contain;
+                        image-rendering: smooth;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            if App.calexp-is-text: Button {
+                text: "Copy";
+                has-icon: true;
+                icon: Icons.copy;
+                clicked => {
+                    copier.text = App.calexp-text;
+                    copier.select-all();
+                    copier.copy();
+                    copier.clear-selection();
+                    Api.calexp-copied();
+                }
+            }
+
+            copier := TextInput {
+                visible: false;
+                width: 0;
+                height: 0;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Button {
+                text: "Cancel";
+                clicked => { App.calexp-open = false; }
+            }
+
+            Button {
+                text: App.calexp-save-label;
+                prominent: true;
+                has-icon: true;
+                icon: Icons.download;
+                clicked => { Api.calexp-save(); }
             }
         }
     }

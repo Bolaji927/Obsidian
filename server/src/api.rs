@@ -246,6 +246,7 @@ pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Ans
             | "timesheet"
             | "calendar"
             | "time_entries"
+            | "calendar_export"
     );
     let shared = state.clone();
     let result = blocking(&state, move |store| run(store, &op, &body)).await;
@@ -382,6 +383,14 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             }
             let a: A = args(body)?;
             json!({ "text": store.timesheet(a.project_id, a.options)? })
+        }
+        "calendar_export" => {
+            #[derive(Deserialize)]
+            struct A {
+                #[serde(default)]
+                options: openboard_core::CalendarExportOptions,
+            }
+            json!({ "pages": store.calendar_export(args::<A>(body)?.options)? })
         }
         "calendar" => {
             #[derive(Deserialize)]
@@ -760,4 +769,31 @@ fn find_label(store: &ProjectStore, id: &str) -> Result<TaskLabel, Failure> {
         }
     }
     Err(CoreError::NotFound { id: id.to_string() }.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_and_calendar_ops_answer() {
+        let store = ProjectStore::open(":memory:".into()).ok().unwrap();
+        let project = store.create_project("Website".into()).ok().unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap().into_iter().find(|l| l.name == "To Do").unwrap();
+        let task = store.create_task(lane.id, "Header".into(), false).ok().unwrap();
+        run(&store, "patch_task", &json!({ "id": task.id, "due_date": "2026-12-10", "estimate_minutes": 120 })).ok();
+        run(&store, "start_timer", &json!({ "task_id": task.id })).ok().unwrap();
+        let stopped = run(&store, "stop_timer", &json!({})).ok().unwrap();
+        assert!(stopped["ended_at"].is_i64());
+        let options = json!({ "format": "grid", "month": "2026-12", "today": "2026-12-06" });
+        let grid = run(&store, "calendar_export", &json!({ "options": options })).ok().unwrap();
+        let text = grid["pages"][0].as_str().unwrap();
+        assert!(text.starts_with("# December 2026"), "{text}");
+        let pages =
+            run(&store, "calendar_export", &json!({ "options": { "months": 2, "month": "2026-12" } })).ok().unwrap();
+        assert_eq!(pages["pages"].as_array().unwrap().len(), 2);
+        assert!(run(&store, "calendar_export", &json!({ "options": { "month": "soon" } })).is_err());
+        let sheet = run(&store, "timesheet", &json!({ "project_id": project.id, "options": {} })).ok().unwrap();
+        assert!(sheet["text"].as_str().unwrap().starts_with("# Timesheet — Website"));
+    }
 }

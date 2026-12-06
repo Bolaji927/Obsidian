@@ -15,7 +15,7 @@ import { TodayPage, CheckinSheet, ReviewSheet } from "today.slint";
 import { CalendarPage, TimePage } from "calendar.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
-import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
+import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, CalendarExportSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
 
 export { App, Api, Theme, Drag, Icons }
 
@@ -73,7 +73,7 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
     // focus comes back here so shortcuts keep working.
-    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.checkin-open || App.review-open || App.clashes.length > 0 || App.confirm-text != "";
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.calexp-open || App.checkin-open || App.review-open || App.clashes.length > 0 || App.confirm-text != "";
     changed overlay => {
         if !overlay {
             keys.focus();
@@ -363,6 +363,7 @@ export component MainWindow inherits Window {
     if App.theme-open: ThemeEditor { }
     if App.settings-open: SettingsSheet { }
     if App.markdown-open: MarkdownSheet { }
+    if App.calexp-open: CalendarExportSheet { }
     if App.checkin-open: CheckinSheet { }
     if App.review-open: ReviewSheet { }
     if App.confirm-text != "": ConfirmDialog { }

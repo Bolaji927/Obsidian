@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openboard_core::{
-    CalendarMonth, CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset, Module, NewProject,
-    Pin, PinKind, Project, ProjectStore, Reminder, ReminderKind, ReminderSettings, SearchResults, TaskChange, TaskItem,
-    TaskLabel, TaskStatus, Template, TimeEntry, TimesheetOptions, TodayEntry, TodayPlan, WeeklyReview,
+    CalendarExportOptions, CalendarMonth, CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset,
+    Module, NewProject, Pin, PinKind, Project, ProjectStore, Reminder, ReminderKind, ReminderSettings, SearchResults,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, Template, TimeEntry, TimesheetOptions, TodayEntry, TodayPlan,
+    WeeklyReview,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -462,6 +463,29 @@ impl Store {
                 .filter(|t| !archived.contains(t.project_id.as_str()) && (project_id.is_empty() || t.project_id == project_id))
                 .cloned().collect();
             openboard_core::calendar_month(&month, &today, &tasks, include_done)
+        })?)
+    }
+
+    /// The calendar export's pages (see the core's `calendar_export`). On a server it's made from our
+    /// copy, so it works offline too.
+    pub fn calendar_export(&self, options: CalendarExportOptions) -> Result<Vec<String>, CoreError> {
+        either!(self, s => s.calendar_export(options), r => r.read(|d| {
+            for id in &options.project_ids {
+                if !d.projects.iter().any(|p| &p.id == id) {
+                    return Err(CoreError::NotFound { id: id.clone() });
+                }
+            }
+            let projects: Vec<Project> = sorted(
+                &d.projects,
+                |p| !p.archived && (options.project_ids.is_empty() || options.project_ids.contains(&p.id)),
+                |p| p.sort_order,
+            );
+            let minutes: std::collections::HashMap<String, i64> =
+                openboard_core::task_totals(&d.time, now_millis()).into_iter().map(|(id, t)| (id, t.minutes)).collect();
+            openboard_core::calendar_export(
+                &openboard_core::CalendarSource { projects: &projects, tasks: &d.tasks, minutes: &minutes },
+                &options,
+            )
         })?)
     }
 

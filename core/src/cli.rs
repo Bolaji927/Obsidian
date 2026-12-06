@@ -57,14 +57,44 @@ pub fn run(mut args: Vec<String>) -> i32 {
 }
 
 fn write_markdown(path: &str, value: &Value) -> i32 {
+    if let Some(pages) = value.get("svg").and_then(Value::as_array) {
+        return write_pages(path, value, pages);
+    }
     let Some(text) = value.get("markdown").and_then(Value::as_str) else {
-        return fail("--out works with the markdown command.");
+        return fail("--out works with the markdown, timesheet, and calendar-export commands.");
     };
     if let Err(error) = std::fs::write(path, text) {
         return fail(&format!("Couldn't write {path}: {error}"));
     }
     let project = value.get("project").cloned().unwrap_or(Value::Null);
     println!("{}", serde_json::json!({ "project": project, "written": path, "bytes": text.len() }));
+    0
+}
+
+/// The calendar's SVG pages: one file, or one per month with the month before the extension.
+fn write_pages(path: &str, value: &Value, pages: &[Value]) -> i32 {
+    let months: Vec<&str> = value
+        .get("months")
+        .and_then(Value::as_array)
+        .map(|m| m.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut written = vec![];
+    for (index, page) in pages.iter().enumerate() {
+        let file = if pages.len() == 1 {
+            path.to_string()
+        } else {
+            let month = months.get(index).copied().unwrap_or("page");
+            match path.rsplit_once('.') {
+                Some((stem, extension)) if !extension.contains('/') => format!("{stem}-{month}.{extension}"),
+                _ => format!("{path}-{month}.svg"),
+            }
+        };
+        if let Err(error) = std::fs::write(&file, page.as_str().unwrap_or_default()) {
+            return fail(&format!("Couldn't write {file}: {error}"));
+        }
+        written.push(file);
+    }
+    println!("{}", serde_json::json!({ "written": written }));
     0
 }
 
