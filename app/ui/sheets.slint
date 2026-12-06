@@ -685,7 +685,7 @@ export component SettingsSheet inherits Rectangle {
         close => { App.settings-open = false; }
 
         Segmented {
-            options: ["Appearance", "Board", "Data", "Sync"];
+            options: ["Appearance", "Board", "Data", "Sync", "Reminders"];
             selected: root.tab;
             changed-to(i) => { root.tab = i; }
         }
@@ -977,6 +977,139 @@ export component SettingsSheet inherits Rectangle {
                         text: App.sync-connected
                             ? "Disconnect to go back to the data file on this computer; it is kept as it was. The address and token are saved in your settings file, readable only by you."
                             : "The address and token are saved in your settings file, readable only by you. If the server can't be reached later, the app shows the last copy of its data and reconnects by itself.";
+                        color: Theme.text-3;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.tab == 4: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Plan your day on the Today page (Ctrl T). Reminders ask about it: what's due in the morning, a check-in at midday, what's left two hours before the end of the day, and a wrap-up, plus a weekly review.";
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    SettingRow {
+                        label: "Reminders";
+                        Switch {
+                            checked: App.reminders-enabled;
+                            toggled => { Api.reminder-setting("enabled", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    for name[i] in ["Plan your day", "Midday check-in", "Two hours left", "Wrap up the day", "Weekly review at"]: SettingRow {
+                        label: name;
+                        detail: i == 4 ? "" : i == 0 ? "Also when you open the app later in the day" : "";
+                        InlineField {
+                            width: 70px;
+                            text: App.reminder-times[i];
+                            placeholder: "Off";
+                            accepted(text) => { Api.reminder-setting("time" + i, text); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Weekly review on";
+                        Segmented {
+                            options: ["M", "T", "W", "T", "F", "S", "S"];
+                            selected: App.reminders-review-day - 1;
+                            width: 220px;
+                            changed-to(i) => { Api.reminder-setting("review_day", i + 1); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Weekends too";
+                        detail: "Off: the day's reminders come Monday to Friday.";
+                        Switch {
+                            checked: App.reminders-weekends;
+                            toggled => { Api.reminder-setting("weekends", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Desktop notifications";
+                        detail: "From this app while it's open; the check-in opens in the window too.";
+                        Switch {
+                            checked: App.reminders-desktop;
+                            toggled => { Api.reminder-setting("desktop", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Phone notifications (ntfy)";
+                        detail: App.sync-connected
+                            ? "Your OpenBoard server sends them, so they come even when this computer is off."
+                            : "Needs your OpenBoard server: connect to it under Sync first.";
+                        Switch {
+                            enabled: App.sync-connected;
+                            checked: App.reminders-phone;
+                            toggled => { Api.reminder-setting("phone", self.checked ? "true" : "false"); }
+                        }
+                    }
+
+                    if App.sync-connected: VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Install the free ntfy app on your phone (App Store, Google Play, or F-Droid), tap +, and subscribe to the topic below on the same server. Anyone who knows a topic on ntfy.sh can read it, so keep the long random name, or use your own ntfy server with a token.";
+                            color: Theme.text-3;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+
+                        SettingRow {
+                            label: "ntfy server";
+                            InlineField {
+                                width: 240px;
+                                text: App.reminders-ntfy-server;
+                                placeholder: "https://ntfy.sh";
+                                accepted(text) => { Api.reminder-setting("ntfy_server", text); }
+                            }
+                        }
+
+                        SettingRow {
+                            label: "Topic";
+                            InlineField {
+                                width: 200px;
+                                text: App.reminders-topic;
+                                placeholder: "openboard-…";
+                                accepted(text) => { Api.reminder-setting("ntfy_topic", text); }
+                            }
+
+                            IconButton {
+                                icon: Icons.sparkles;
+                                tooltip: "A new random topic";
+                                clicked => { Api.reminder-setting("new_topic", ""); }
+                            }
+                        }
+
+                        SettingRow {
+                            label: "Access token";
+                            detail: "Only for a protected topic on your own ntfy server.";
+                            InlineField {
+                                width: 200px;
+                                input-type: InputType.password;
+                                placeholder: App.reminders-token-set ? "Saved (empty keeps it)" : "None";
+                                accepted(text) => { Api.reminder-setting("ntfy_token", text); self.text = ""; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Button {
+                                text: "Send a test";
+                                has-icon: true;
+                                icon: Icons.square-arrow-up-right;
+                                clicked => { Api.test-reminder(); }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Times are in " + App.reminders-zone + ". Press Return after typing a time; leave one empty to turn it off.";
                         color: Theme.text-3;
                         font-size: 11px;
                         wrap: word-wrap;

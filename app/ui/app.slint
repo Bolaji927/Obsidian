@@ -11,6 +11,7 @@ import { App, Api } from "data.slint";
 import { IconButton } from "components.slint";
 import { Sidebar } from "sidebar.slint";
 import { Drag, CardBody } from "board.slint";
+import { TodayPage, CheckinSheet, ReviewSheet } from "today.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
 import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, Toast } from "sheets.slint";
@@ -71,7 +72,7 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
     // focus comes back here so shortcuts keep working.
-    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.confirm-text != "";
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.checkin-open || App.review-open || App.confirm-text != "";
     changed overlay => {
         if !overlay {
             keys.focus();
@@ -107,6 +108,22 @@ export component MainWindow inherits Window {
                 }
                 if event.text == "0" {
                     Api.go-home();
+                    return accept;
+                }
+                if event.text == "t" {
+                    Api.go-today();
+                    return accept;
+                }
+                if event.text == "z" {
+                    Api.undo();
+                    return accept;
+                }
+                if event.text == "y" {
+                    Api.redo();
+                    return accept;
+                }
+                if event.text == "d" && App.selected-task != "" {
+                    Api.toggle-today(App.selected-task);
                     return accept;
                 }
                 if event.text == "s" || event.text == "\\" {
@@ -162,6 +179,10 @@ export component MainWindow inherits Window {
                 }
             }
             if event.modifiers.control && event.modifiers.shift {
+                if event.text == "Z" || event.text == "z" {
+                    Api.redo();
+                    return accept;
+                }
                 if event.text == "E" || event.text == "e" {
                     Api.export-all();
                     return accept;
@@ -240,7 +261,8 @@ export component MainWindow inherits Window {
                     clicked => { App.sidebar-visible = true; }
                 }
 
-                if App.project-index == -1: HomePage {
+                if App.project-index == -1 && App.today-open: TodayPage { }
+                if App.project-index == -1 && !App.today-open: HomePage {
                     new-project => { App.new-project-open = true; }
                 }
                 if App.project-index >= 0: VerticalLayout {
@@ -331,6 +353,8 @@ export component MainWindow inherits Window {
     if App.theme-open: ThemeEditor { }
     if App.settings-open: SettingsSheet { }
     if App.markdown-open: MarkdownSheet { }
+    if App.checkin-open: CheckinSheet { }
+    if App.review-open: ReviewSheet { }
     if App.confirm-text != "": ConfirmDialog { }
     if App.toast != "": Toast {
         x: (parent.width - self.width) / 2;

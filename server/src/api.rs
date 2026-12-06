@@ -85,7 +85,10 @@ pub async fn state(State(state): State<AppState>) -> Answer {
             tasks.extend(store.tasks(project.id.clone())?);
             pins.extend(store.pins(project.id.clone())?);
         }
+        // Plans from three weeks back: enough for carried-over items and the weekly review.
+        let since = openboard_core::add_days(&crate::reminders::today_utc(), -22).unwrap_or_default();
         Ok(json!({
+            "today": store.today_entries(since)?,
             "templates": store.templates()?,
             "projects": projects,
             "lanes": lanes,
@@ -227,7 +230,17 @@ pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Ans
     let op = body.get("op").and_then(Value::as_str).unwrap_or_default().to_string();
     let reads = matches!(
         op.as_str(),
-        "archived_tasks" | "history" | "markdown" | "markdown_presets" | "search" | "suggest_key" | "task"
+        "archived_tasks"
+            | "history"
+            | "markdown"
+            | "markdown_presets"
+            | "search"
+            | "suggest_key"
+            | "task"
+            | "today"
+            | "weekly_review"
+            | "reminder_settings"
+            | "test_reminder"
     );
     let shared = state.clone();
     let result = blocking(&state, move |store| run(store, &op, &body)).await;
@@ -278,6 +291,68 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             }
             let a: A = args(body)?;
             json!(store.save_markdown_preset(a.name, a.options)?)
+        }
+        // Today
+        "today" => {
+            #[derive(Deserialize)]
+            struct A {
+                day: String,
+            }
+            json!(store.today_plan(args::<A>(body)?.day)?)
+        }
+        "plan_task" | "unplan_task" => {
+            #[derive(Deserialize)]
+            struct A {
+                day: String,
+                task_id: String,
+            }
+            let a: A = args(body)?;
+            if op == "plan_task" {
+                json!(store.plan_task(a.day, a.task_id)?)
+            } else {
+                json!(store.unplan_task(a.day, a.task_id)?)
+            }
+        }
+        "set_day_plan" => {
+            #[derive(Deserialize)]
+            struct A {
+                day: String,
+                task_ids: Vec<String>,
+            }
+            let a: A = args(body)?;
+            json!(store.set_day_plan(a.day, a.task_ids)?)
+        }
+        "move_open_plan" => {
+            #[derive(Deserialize)]
+            struct A {
+                from: String,
+                to: String,
+            }
+            let a: A = args(body)?;
+            json!({ "moved": store.move_open_plan(a.from, a.to)? })
+        }
+        "weekly_review" => {
+            #[derive(Deserialize)]
+            struct A {
+                day: String,
+                #[serde(default)]
+                utc_offset_minutes: i32,
+            }
+            let a: A = args(body)?;
+            json!(store.weekly_review(a.day, a.utc_offset_minutes)?)
+        }
+        "reminder_settings" => json!(store.reminder_settings()?),
+        "save_reminder_settings" => {
+            #[derive(Deserialize)]
+            struct A {
+                settings: openboard_core::ReminderSettings,
+            }
+            json!(store.save_reminder_settings(args::<A>(body)?.settings)?)
+        }
+        "test_reminder" => {
+            let settings = store.reminder_settings_with_secret()?;
+            crate::reminders::send_test(store, &settings).map_err(invalid)?;
+            json!({ "sent": true })
         }
         "delete_markdown_preset" => {
             store.delete_markdown_preset(args::<Id>(body)?.id)?;

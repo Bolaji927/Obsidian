@@ -21,6 +21,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_archive,
     add_templates,
     add_markdown_presets,
+    add_today_plans,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -258,6 +259,11 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 }
 
 /// Saved Markdown export choices (see markdown.rs).
+/// Today's plans and the settings the apps and the server share (see today.rs).
+fn add_today_plans(conn: &Connection) -> Result<(), CoreError> {
+    crate::today::create_tables(conn)
+}
+
 fn add_markdown_presets(conn: &Connection) -> Result<(), CoreError> {
     crate::markdown::create_preset_table(conn)
 }

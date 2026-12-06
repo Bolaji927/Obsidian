@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 mod backup;
 mod mcp;
+mod reminders;
 mod shares;
 
 use std::net::SocketAddr;
@@ -132,6 +133,8 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
             }
         }
     });
+
+    reminders::start(shared.clone());
 
     if backups {
         let backup = shared.clone();

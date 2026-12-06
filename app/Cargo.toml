@@ -18,6 +18,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.18"
 ureq = { version = "3", features = ["json"] }
+# This computer's time zone, sent with the reminder settings so the server's phone reminders keep its time.
+iana-time-zone = "0.1"
+
+# Desktop notifications for reminders (D-Bus on Linux, toasts on Windows).
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+notify-rust = { version = "4", default-features = false, features = ["z"] }
 
 # The system's proxy settings (WinHTTP), for reaching a sync server from a company network.
 [target.'cfg(windows)'.dependencies]

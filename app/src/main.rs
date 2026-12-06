@@ -12,6 +12,8 @@ mod paths;
 mod proxy;
 mod settings;
 mod state;
+mod today;
+mod undo;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -128,6 +130,7 @@ fn main() -> Result<(), slint::PlatformError> {
     initial.fill_static(&ui);
     initial.reload(&ui);
     initial.fill_sync(&ui);
+    initial.fill_reminder_settings(&ui);
     if let Some(error) = sync_error {
         State::toast(&ui, format!("Working on this computer's data: {error}"));
     }
@@ -147,6 +150,12 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if state.store.changed_since(state.data_version) {
                 state.reload(&ui);
+            }
+            state.reminder_tick(&ui);
+            let app = ui.global::<App>();
+            if app.get_can_undo() != state.history.can_undo() || app.get_can_redo() != state.history.can_redo() {
+                app.set_can_undo(state.history.can_undo());
+                app.set_can_redo(state.history.can_redo());
             }
             let offline = !state.store.online();
             if ui.global::<App>().get_offline() != offline {
@@ -184,6 +193,51 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     // Navigation
     on!(on_go_home, |s, ui| {
         s.go_home();
+    });
+    on!(on_go_today, |s, ui| {
+        s.go_today();
+    });
+    on!(on_today_shift, |s, ui, step: i32| {
+        s.today.offset = if step == 0 { 0 } else { s.today.offset + step as i64 };
+    });
+    on!(on_plan_task, |s, ui, id: SharedString| {
+        s.plan(&ui, &id);
+    });
+    on!(on_unplan_task, |s, ui, id: SharedString| {
+        s.unplan(&ui, &id);
+    });
+    on!(on_plan_tomorrow, |s, ui, id: SharedString| {
+        s.plan_tomorrow(&ui, &id);
+    });
+    on!(on_move_open_tomorrow, |s, ui| {
+        s.move_open_tomorrow(&ui);
+    });
+    on!(on_today_search, |s, ui, query: SharedString| {
+        s.today.query = query.to_string();
+    });
+    on!(on_toggle_today, |s, ui, id: SharedString| {
+        s.toggle_today(&ui, &id);
+    });
+    on!(on_checkin_close, |s, ui| {
+        s.close_checkin(&ui);
+    });
+    on!(on_open_review, |s, ui| {
+        s.open_review(&ui);
+    });
+    on!(on_review_shift, |s, ui, step: i32| {
+        s.shift_review(&ui, step as i64);
+    });
+    on!(on_reminder_setting, |s, ui, key: SharedString, value: SharedString| {
+        s.set_reminder(&ui, &key, &value);
+    });
+    on!(on_test_reminder, |s, ui| {
+        s.test_reminder(&ui);
+    });
+    on!(on_undo, |s, ui| {
+        s.undo(&ui, false);
+    });
+    on!(on_redo, |s, ui| {
+        s.undo(&ui, true);
     });
     on!(on_go_project, |s, ui, index: i32| {
         s.go_project(index);
@@ -275,6 +329,7 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         s.set_priority(&ui, &id, priority);
     });
     on!(on_set_lane, |s, ui, id: SharedString, lane: SharedString| {
+        s.remember("lane change", &[&id]);
         State::attempt(&ui, s.store.move_task(id.to_string(), lane.to_string(), 0));
     });
     on!(on_move_lane_step, |s, ui, id: SharedString, step: i32| {
@@ -303,12 +358,14 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         s.edit_task(&ui, &id, |t| t.module_id = module);
     });
     on!(on_archive_task, |s, ui, id: SharedString| {
+        s.remember("archive", &[&id]);
         if State::attempt(&ui, s.store.archive_task(id.to_string())).is_some() {
             s.selected_task = None;
-            State::toast(&ui, "Archived. Find it under Archive in the sidebar.");
+            State::toast(&ui, "Archived. Ctrl Z brings it back, or find it under Archive.");
         }
     });
     on!(on_restore_task, |s, ui, id: SharedString| {
+        s.remember("restore", &[&id]);
         if State::attempt(&ui, s.store.restore_task(id.to_string())).is_some() {
             State::toast(&ui, "Restored to the board.");
         }

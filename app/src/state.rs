@@ -65,6 +65,10 @@ pub struct State {
     /// The Markdown preset picked last, until a choice changes; and whether the custom due range shows.
     pub markdown_preset: Option<String>,
     pub markdown_custom: bool,
+    /// Undo and redo for work items.
+    pub history: crate::undo::History,
+    /// The Today page and the reminders.
+    pub today: crate::today::Today,
     // The open project's data, as last loaded.
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
@@ -218,6 +222,8 @@ impl State {
             data_version: 0,
             markdown_preset: None,
             markdown_custom: false,
+            history: Default::default(),
+            today: Default::default(),
             lanes: Vec::new(),
             labels: Vec::new(),
             modules: Vec::new(),
@@ -225,7 +231,7 @@ impl State {
         }
     }
 
-    fn project(&self, id: &str) -> Option<&Project> {
+    pub(crate) fn project(&self, id: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)
     }
 
@@ -287,7 +293,7 @@ impl State {
         }
     }
 
-    fn card(
+    pub(crate) fn card(
         &self,
         task: &TaskItem,
         labels: &HashMap<&str, &TaskLabel>,
@@ -390,6 +396,7 @@ impl State {
             self.fill_home(ui, &all_tasks);
         }
         self.fill_panel(ui);
+        self.fill_today(ui);
         self.apply_theme(ui);
         self.data_version = self.store.seen_version();
     }
@@ -1146,6 +1153,8 @@ impl State {
     /// Moves the window onto other data: back to the last project, if that one is there.
     fn switch_store(&mut self, ui: &MainWindow, store: Store) {
         self.store = Arc::new(store);
+        self.history.clear();
+        self.forget_reminder_settings();
         self.destination = None;
         self.space = None;
         self.selected_task = None;
@@ -1158,6 +1167,7 @@ impl State {
             self.go_project(0);
         }
         self.fill_sync(ui);
+        self.fill_reminder_settings(ui);
     }
 
     pub fn sync_connect(&mut self, ui: &MainWindow, url: &str, token: &str) {
@@ -1210,6 +1220,7 @@ impl State {
     }
 
     pub fn go_home(&mut self) {
+        self.today.open = false;
         self.destination = None;
         self.selected_task = None;
         self.clear_filters();
@@ -1219,6 +1230,7 @@ impl State {
         let Some(id) = self.projects.get(index.max(0) as usize).filter(|_| index >= 0).map(|p| p.id.clone()) else {
             return;
         };
+        self.today.open = false;
         if self.destination.as_ref() != Some(&id) {
             self.destination = Some(id.clone());
             self.space = Some(id.clone());
@@ -1246,15 +1258,63 @@ impl State {
         self.kind_filter = [false; 4];
     }
 
-    pub fn edit_task(&self, ui: &MainWindow, id: &str, change: impl FnOnce(&mut TaskItem)) {
+    /// Keeps the work items as they are, so Ctrl Z can put them back after the change that follows.
+    pub fn remember(&mut self, label: &str, ids: &[&str]) {
+        let tasks = ids.iter().map(|id| crate::undo::snapshot(&self.store, id)).collect();
+        self.history.push(crate::undo::Step { label: label.into(), tasks, plans: vec![] });
+    }
+
+    /// Keeps days' plans as they are, for Ctrl Z.
+    pub fn remember_plans(&mut self, label: &str, days: &[&str]) {
+        let plans = days.iter().map(|day| crate::undo::plan(&self.store, day)).collect();
+        self.history.push(crate::undo::Step { label: label.into(), tasks: vec![], plans });
+    }
+
+    pub fn undo(&mut self, ui: &MainWindow, redo: bool) {
+        let result = if redo { self.history.redo(&self.store) } else { self.history.undo(&self.store) };
+        match result {
+            Ok(Some(label)) => Self::toast(ui, format!("{} {label}", if redo { "Redid" } else { "Undid" })),
+            Ok(None) => Self::toast(ui, if redo { "Nothing to redo" } else { "Nothing to undo" }),
+            Err(openboard_core::CoreError::NotFound { .. }) => {
+                Self::toast(ui, "Can't undo that: the work item was deleted.")
+            }
+            Err(error) => {
+                Self::attempt::<(), _>(ui, Err(error));
+            }
+        }
+    }
+
+    pub fn edit_task(&mut self, ui: &MainWindow, id: &str, change: impl FnOnce(&mut TaskItem)) {
         let Some(mut task) = self.find_task(id) else {
             return;
         };
+        let before = task.clone();
         change(&mut task);
+        // Which field changed, so typing in one is one undo step.
+        let field = if before.title != task.title {
+            "title"
+        } else if before.notes != task.notes {
+            "notes"
+        } else if before.due_date != task.due_date {
+            "due date"
+        } else if before.priority != task.priority {
+            "priority"
+        } else if before.kind != task.kind {
+            "type"
+        } else {
+            "module"
+        };
+        let snap = crate::undo::snapshot(&self.store, id);
+        let step = crate::undo::Step { label: format!("{field} change"), tasks: vec![snap], plans: vec![] };
+        if matches!(field, "title" | "notes") {
+            self.history.push_merging(format!("{id}:{field}"), step);
+        } else {
+            self.history.push(step);
+        }
         Self::attempt(ui, self.store.update_task(task));
     }
 
-    pub fn lane_step(&self, ui: &MainWindow, id: &str, step: i32) {
+    pub fn lane_step(&mut self, ui: &MainWindow, id: &str, step: i32) {
         let Some(task) = self.find_task(id) else {
             return;
         };
@@ -1264,19 +1324,21 @@ impl State {
         };
         let next = index as i32 + step;
         if next >= 0 && (next as usize) < lanes.len() {
+            self.remember("move", &[id]);
             Self::attempt(ui, self.store.move_task(id.into(), lanes[next as usize].id.clone(), 0));
         }
     }
 
-    pub fn mark_done(&self, ui: &MainWindow, id: &str) {
+    pub fn mark_done(&mut self, ui: &MainWindow, id: &str) {
         let Some(task) = self.find_task(id) else {
             return;
         };
+        self.remember(if task.status == TaskStatus::Done { "reopen" } else { "done" }, &[id]);
         let status = if task.status == TaskStatus::Done { TaskStatus::Todo } else { TaskStatus::Done };
         Self::attempt(ui, self.store.set_task_status(id.into(), status));
     }
 
-    pub fn drop_task(&self, ui: &MainWindow, id: &str, lane_id: &str, slot: i32) {
+    pub fn drop_task(&mut self, ui: &MainWindow, id: &str, lane_id: &str, slot: i32) {
         let Some(task) = self.find_task(id) else {
             return;
         };
@@ -1305,6 +1367,7 @@ impl State {
                 None => lane_tasks.len() as u32,
             };
         }
+        self.remember("move", &[id]);
         Self::attempt(ui, self.store.move_task(id.into(), lane_id.into(), index));
     }
 
@@ -1325,6 +1388,8 @@ impl State {
         if let Some(label) = &self.filter_label {
             task = Self::attempt(ui, self.store.set_task_labels(task.id.clone(), vec![label.clone()])).unwrap_or(task);
         }
+        let made = crate::undo::Snapshot { id: task.id.clone(), task: None, index: 0 };
+        self.history.push(crate::undo::Step { label: "new work item".into(), tasks: vec![made], plans: vec![] });
         Some(task)
     }
 
@@ -1341,18 +1406,19 @@ impl State {
         self.selected_task = Some(task.id);
     }
 
-    pub fn set_kind(&self, ui: &MainWindow, id: &str, kind: i32) {
+    pub fn set_kind(&mut self, ui: &MainWindow, id: &str, kind: i32) {
         self.edit_task(ui, id, |t| t.kind = kind_from(kind));
     }
 
-    pub fn set_priority(&self, ui: &MainWindow, id: &str, priority: i32) {
+    pub fn set_priority(&mut self, ui: &MainWindow, id: &str, priority: i32) {
         self.edit_task(ui, id, |t| t.priority = priority_from(priority));
     }
 
-    pub fn toggle_label(&self, ui: &MainWindow, id: &str, label: &str) {
+    pub fn toggle_label(&mut self, ui: &MainWindow, id: &str, label: &str) {
         let Some(task) = self.find_task(id) else {
             return;
         };
+        self.remember("label change", &[id]);
         let mut ids = task.label_ids.clone();
         if let Some(position) = ids.iter().position(|l| l == label) {
             ids.remove(position);

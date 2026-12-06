@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use openboard_core::{
     CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset, Module, NewProject, Pin, PinKind,
-    Project, ProjectStore, SearchResults, TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
+    Project, ProjectStore, Reminder, ReminderKind, ReminderSettings, SearchResults, TaskChange, TaskItem, TaskLabel,
+    TaskStatus, Template, TodayEntry, TodayPlan, WeeklyReview,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -269,6 +270,74 @@ impl Store {
         either!(self, s => s.delete_task(id), r => r.act_unit("delete_task", json!({ "id": id })))
     }
 
+    // ---------- Today ----------
+
+    /// The day's view. On a server it's worked out from our copy, so it shows offline too.
+    pub fn today_plan(&self, day: String) -> Result<TodayPlan, CoreError> {
+        either!(self, s => s.today_plan(day), r => r.read(|d| {
+            let archived: std::collections::HashSet<&str> =
+                d.projects.iter().filter(|p| p.archived).map(|p| p.id.as_str()).collect();
+            let tasks: Vec<TaskItem> = d.tasks.iter().filter(|t| !archived.contains(t.project_id.as_str())).cloned().collect();
+            openboard_core::compose_today(&day, &d.today, &tasks)
+        }))
+    }
+    pub fn plan_task(&self, day: String, task_id: String) -> Result<(), CoreError> {
+        either!(self, s => s.plan_task(day, task_id).map(|_| ()), r => r.act_unit("plan_task", json!({ "day": day, "task_id": task_id })))
+    }
+    pub fn unplan_task(&self, day: String, task_id: String) -> Result<(), CoreError> {
+        either!(self, s => s.unplan_task(day, task_id).map(|_| ()), r => r.act_unit("unplan_task", json!({ "day": day, "task_id": task_id })))
+    }
+    pub fn set_day_plan(&self, day: String, task_ids: Vec<String>) -> Result<(), CoreError> {
+        either!(self, s => s.set_day_plan(day, task_ids).map(|_| ()), r => r.act_unit("set_day_plan", json!({ "day": day, "task_ids": task_ids })))
+    }
+    pub fn move_open_plan(&self, from: String, to: String) -> Result<u32, CoreError> {
+        either!(self, s => s.move_open_plan(from, to), r => {
+            let answer = r.call("move_open_plan", json!({ "from": from, "to": to }))?;
+            r.stale.store(true, Ordering::SeqCst);
+            Ok(answer["moved"].as_u64().unwrap_or_default() as u32)
+        })
+    }
+    /// The prompt for a time of day. On a server the day's prompts come from our copy too.
+    pub fn reminder(
+        &self,
+        kind: ReminderKind,
+        day: String,
+        utc_offset_minutes: i32,
+    ) -> Result<Option<Reminder>, CoreError> {
+        either!(self, s => s.reminder(kind, day, utc_offset_minutes), r => {
+            if kind == ReminderKind::WeeklyReview {
+                let review = self.weekly_review(day, utc_offset_minutes)?;
+                return Ok(Some(Reminder { kind, title: "Your week".into(), body: review.summary }));
+            }
+            let plan = self.today_plan(day)?;
+            let keys = r.read(|d| d.projects.iter().map(|p| (p.id.clone(), p.key.clone())).collect())?;
+            Ok(openboard_core::today_reminder(kind, &plan, &keys))
+        })
+    }
+    pub fn weekly_review(&self, day: String, utc_offset_minutes: i32) -> Result<WeeklyReview, CoreError> {
+        either!(self, s => s.weekly_review(day, utc_offset_minutes), r => {
+            if !r.online.load(Ordering::Relaxed) {
+                // Offline: from our copy.
+                return r.read(|d| {
+                    let keys = d.projects.iter().map(|p| (p.id.clone(), p.key.clone())).collect();
+                    let lanes = d.lanes.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+                    openboard_core::weekly_review(&day, utc_offset_minutes, &d.today, &d.tasks, &keys, &lanes)
+                });
+            }
+            r.ask("weekly_review", json!({ "day": day, "utc_offset_minutes": utc_offset_minutes }))
+        })
+    }
+    pub fn reminder_settings(&self) -> Result<ReminderSettings, CoreError> {
+        either!(self, s => s.reminder_settings(), r => r.ask("reminder_settings", json!({})))
+    }
+    pub fn save_reminder_settings(&self, settings: ReminderSettings) -> Result<ReminderSettings, CoreError> {
+        either!(self, s => s.save_reminder_settings(settings), r => r.ask("save_reminder_settings", json!({ "settings": settings })))
+    }
+    /// A test push from the server; phone reminders need one.
+    pub fn test_reminder(&self) -> Result<(), CoreError> {
+        either!(self, _s => Err(failure("Phone reminders come from your OpenBoard server. Connect to it in Settings › Sync first.")), r => r.call("test_reminder", json!({})).map(|_| ()))
+    }
+
     // ---------- Pins and data ----------
 
     pub fn pin_item(&self, kind: PinKind, item_id: String) -> Result<Pin, CoreError> {
@@ -325,6 +394,9 @@ struct Snapshot {
     /// Older servers don't send templates.
     #[serde(default)]
     templates: Vec<Template>,
+    /// Today plans from three weeks back; older servers don't send them.
+    #[serde(default)]
+    today: Vec<TodayEntry>,
     revision: i64,
 }
 

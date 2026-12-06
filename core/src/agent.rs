@@ -220,6 +220,31 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "get_today",
+        description: "The day's plan: work items picked for the day (done ones ticked), plus what's due that day, overdue, or still open from the last planned day and not planned yet. Use it before asking the user how their day is going.",
+        schema: || json!({ "type": "object", "properties": { "day": { "type": "string", "description": "YYYY-MM-DD; today (UTC) when left out" } } }),
+    },
+    Tool {
+        name: "plan_today",
+        description: "Change a day's plan: add work items to it, take them off, or move the open ones to another day. Planning doesn't change the work items themselves.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "day": { "type": "string", "description": "YYYY-MM-DD; today (UTC) when left out" },
+                    "add": { "type": "array", "items": { "type": "string" }, "description": "Work item ids to add, like WEB-12" },
+                    "remove": { "type": "array", "items": { "type": "string" }, "description": "Work item ids to take off" },
+                    "move_open_to": { "type": "string", "description": "YYYY-MM-DD: move the day's open planned items there (say, tomorrow)" }
+                }
+            })
+        },
+    },
+    Tool {
+        name: "weekly_review",
+        description: "The week (Monday to Sunday) holding a day, summed up across projects: done, slipped, overdue, in progress, due next week, TBD, and how planned days went. Returns Markdown and the numbers; write a friendlier review from them when asked.",
+        schema: || json!({ "type": "object", "properties": { "day": { "type": "string", "description": "YYYY-MM-DD in the week; today (UTC) when left out" } } }),
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -247,6 +272,9 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "create_project_from_template" => create_project_from_template(store, &args),
         "add_template_to_project" => add_template_to_project(store, &args),
         "export_markdown" => export_markdown(store, &args),
+        "get_today" => get_today(store, &args),
+        "plan_today" => plan_today(store, &args),
+        "weekly_review" => weekly_review(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -432,6 +460,78 @@ fn find_task(store: &ProjectStore, id: &str) -> Result<(Context, TaskItem), Core
         .find(|task| task.number == number)
         .ok_or_else(|| CoreError::invalid(format!("No task {id}.")))?;
     Ok((context, task))
+}
+
+/// The `day` argument, or today in UTC.
+fn day_arg(args: &Args, key: &str) -> String {
+    args.text(key).map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).unwrap_or_else(crate::markdown::today_utc)
+}
+
+/// A work item in a list: id, title, lane status, priority, due date.
+fn brief(task: &TaskItem, keys: &std::collections::HashMap<String, String>) -> Value {
+    json!({
+        "id": format!("{}-{}", keys.get(&task.project_id).map(String::as_str).unwrap_or("?"), task.number),
+        "title": task.title,
+        "status": task.status.as_str(),
+        "priority": task.priority.as_str(),
+        "due": task.due_date,
+    })
+}
+
+fn get_today(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let plan = store.today_plan(day_arg(args, "day"))?;
+    let keys = store.keys_by_project()?;
+    let list = |tasks: &[TaskItem]| tasks.iter().map(|t| brief(t, &keys)).collect::<Vec<_>>();
+    Ok(json!({
+        "day": plan.day,
+        "planned": list(&plan.planned),
+        "done": plan.done,
+        "due_today": list(&plan.due),
+        "overdue": list(&plan.overdue),
+        "carried_over": list(&plan.carried),
+        "carried_from": plan.carried_from,
+    }))
+}
+
+fn plan_today(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let day = day_arg(args, "day");
+    let mut moved = 0;
+    if let Some(to) = args.text("move_open_to").filter(|t| !t.trim().is_empty()) {
+        moved = store.move_open_plan(day.clone(), to.trim().to_string())?;
+    }
+    for id in args.list("remove").unwrap_or_default() {
+        let (_, task) = find_task(store, &id)?;
+        store.unplan_task(day.clone(), task.id)?;
+    }
+    for id in args.list("add").unwrap_or_default() {
+        let (_, task) = find_task(store, &id)?;
+        store.plan_task(day.clone(), task.id)?;
+    }
+    let mut today = get_today(store, &Args(Map::from_iter([("day".to_string(), json!(day))])))?;
+    if moved > 0 {
+        today["moved"] = json!(moved);
+    }
+    Ok(today)
+}
+
+fn weekly_review(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let review = store.weekly_review(day_arg(args, "day"), 0)?;
+    let keys = store.keys_by_project()?;
+    let list = |tasks: &[TaskItem]| tasks.iter().map(|t| brief(t, &keys)).collect::<Vec<_>>();
+    Ok(json!({
+        "week_start": review.week_start,
+        "week_end": review.week_end,
+        "summary": review.summary,
+        "markdown": review.markdown,
+        "done": list(&review.done),
+        "created": review.created,
+        "slipped": list(&review.slipped),
+        "overdue": list(&review.overdue),
+        "in_progress": list(&review.in_progress),
+        "due_next_week": list(&review.next_week),
+        "tbd": review.tbd,
+        "planned": { "days": review.planned_days, "items": review.planned_items, "done": review.planned_done },
+    }))
 }
 
 fn parse_priority(text: &str) -> Result<Priority, CoreError> {
@@ -866,7 +966,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             let key = name.replace('-', "_");
             match key.as_str() {
                 "all" | "top" | "yes" | "archived" | "checklist" | "no_tbd" | "no_undated" | "no_progress"
-                | "front_matter" => {
+                | "front_matter" | "remove" => {
                     options.insert(key, json!(true));
                 }
                 "no_done" => {
@@ -995,6 +1095,27 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("project".into(), json!(positional[0]));
             "export_markdown"
         }
+        "today" => {
+            if let Some(day) = positional.first() {
+                options.insert("day".into(), json!(day));
+            }
+            "get_today"
+        }
+        "plan" => {
+            need(1, "plan <ID>… [--remove] [--day YYYY-MM-DD] | plan --move-open-to YYYY-MM-DD")
+                .or_else(|e| if options.contains_key("move_open_to") { Ok(()) } else { Err(e) })?;
+            let key = if options.remove("remove").is_some() { "remove" } else { "add" };
+            if !positional.is_empty() {
+                options.insert(key.into(), json!(positional));
+            }
+            "plan_today"
+        }
+        "review" => {
+            if let Some(day) = positional.first() {
+                options.insert("day".into(), json!(day));
+            }
+            "weekly_review"
+        }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
             options.insert("id".into(), json!(positional[0]));
@@ -1042,6 +1163,49 @@ mod tests {
 
     fn run(store: &Arc<ProjectStore>, tool: &str, args: Value) -> Result<Value, CoreError> {
         call(store, tool, &args)
+    }
+
+    #[test]
+    fn agents_plan_the_day_and_review_the_week() {
+        let store = store();
+        for title in ["Write copy", "Fix header", "Ship"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        run(&store, "update_task", json!({ "id": "WEB-3", "due": "2026-12-07" })).unwrap();
+        let plan = run(&store, "plan_today", json!({ "day": "2026-12-07", "add": ["WEB-1", "web-2"] })).unwrap();
+        assert_eq!(plan["planned"].as_array().unwrap().len(), 2);
+        assert_eq!(plan["planned"][0]["id"], "WEB-1");
+        assert_eq!(plan["due_today"][0]["id"], "WEB-3");
+        run(&store, "update_task", json!({ "id": "WEB-1", "status": "done" })).unwrap();
+        let plan = run(&store, "plan_today", json!({ "day": "2026-12-07", "remove": ["WEB-2"] })).unwrap();
+        assert_eq!((plan["planned"].as_array().unwrap().len(), plan["done"].as_u64()), (1, Some(1)));
+        run(&store, "plan_today", json!({ "day": "2026-12-07", "add": ["WEB-2"] })).unwrap();
+        let moved = run(&store, "plan_today", json!({ "day": "2026-12-07", "move_open_to": "2026-12-08" })).unwrap();
+        assert_eq!(moved["moved"], 1);
+        let tomorrow = run(&store, "get_today", json!({ "day": "2026-12-08" })).unwrap();
+        assert_eq!(tomorrow["planned"][0]["id"], "WEB-2");
+        assert_eq!(tomorrow["overdue"][0]["id"], "WEB-3");
+        assert!(run(&store, "plan_today", json!({ "add": ["WEB-99"] })).is_err());
+
+        let review = run(&store, "weekly_review", json!({ "day": "2026-12-08" })).unwrap();
+        assert_eq!(review["week_start"], "2026-12-07");
+        assert_eq!(review["planned"]["days"], 2);
+        assert!(review["markdown"].as_str().unwrap().starts_with("# Week of Mon Dec 7"));
+
+        assert_eq!(parse_command(&argv("today")).unwrap(), Command::Tool("get_today", json!({})));
+        assert_eq!(
+            parse_command(&argv("plan|WEB-1|WEB-2|--day|2026-12-08")).unwrap(),
+            Command::Tool("plan_today", json!({ "add": ["WEB-1", "WEB-2"], "day": "2026-12-08" }))
+        );
+        assert_eq!(
+            parse_command(&argv("plan|WEB-1|--remove")).unwrap(),
+            Command::Tool("plan_today", json!({ "remove": ["WEB-1"] }))
+        );
+        assert_eq!(
+            parse_command(&argv("plan|--move-open-to|2026-12-08")).unwrap(),
+            Command::Tool("plan_today", json!({ "move_open_to": "2026-12-08" }))
+        );
+        assert_eq!(parse_command(&argv("review")).unwrap(), Command::Tool("weekly_review", json!({})));
     }
 
     #[test]
@@ -1395,6 +1559,9 @@ mod tests {
                 "create_project_from_template",
                 "add_template_to_project",
                 "export_markdown",
+                "get_today",
+                "plan_today",
+                "weekly_review",
                 "archive_task",
                 "restore_task"
             ]

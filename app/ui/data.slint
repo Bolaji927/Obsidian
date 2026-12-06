@@ -235,6 +235,42 @@ export global App {
     in-out property <string> greeting;
     in-out property <string> today;
     in-out property <[CardItem]> overdue;
+    // Today: the page (shown in place of Home), the check-in a reminder opens, the weekly review.
+    in-out property <bool> today-open: false;
+    in-out property <string> today-title: "Today";
+    in-out property <string> today-subtitle;
+    in-out property <int> today-offset: 0;
+    in-out property <[CardItem]> today-planned;
+    in-out property <int> today-done;
+    in-out property <int> today-total;
+    in-out property <int> today-open-count;
+    in-out property <[CardItem]> today-overdue;
+    in-out property <[CardItem]> today-due;
+    in-out property <[CardItem]> today-carried;
+    in-out property <string> today-carried-from;
+    in-out property <[CardItem]> today-results;
+    in-out property <bool> task-planned;
+    in-out property <bool> checkin-open: false;
+    in-out property <string> checkin-title;
+    in-out property <string> checkin-body;
+    in-out property <int> checkin-kind;
+    in-out property <[CardItem]> checkin-suggestions;
+    in-out property <bool> review-open: false;
+    in-out property <string> review-summary;
+    in-out property <string> review-text;
+    // Reminder settings.
+    in-out property <bool> reminders-enabled;
+    in-out property <bool> reminders-desktop;
+    in-out property <bool> reminders-phone;
+    in-out property <[string]> reminder-times;
+    in-out property <string> reminders-topic;
+    in-out property <string> reminders-ntfy-server;
+    in-out property <bool> reminders-token-set;
+    in-out property <string> reminders-zone;
+    in-out property <int> reminders-review-day;
+    in-out property <bool> reminders-weekends;
+    in-out property <bool> can-undo;
+    in-out property <bool> can-redo;
     in-out property <[CardItem]> due-week;
     in-out property <[CardItem]> in-progress;
 
@@ -288,6 +324,21 @@ export global App {
 export global Api {
     // Navigation
     callback go-home();
+    callback go-today();
+    callback today-shift(int);
+    callback plan-task(string);
+    callback unplan-task(string);
+    callback plan-tomorrow(string);
+    callback move-open-tomorrow();
+    callback today-search(string);
+    callback toggle-today(string);
+    callback checkin-close();
+    callback open-review();
+    callback review-shift(int);
+    callback reminder-setting(string, string);
+    callback test-reminder();
+    callback undo();
+    callback redo();
     callback go-project(int);
     callback go-page(int);
     callback next-project(int);

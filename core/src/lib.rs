@@ -10,6 +10,7 @@ pub mod previous;
 mod search;
 mod store;
 mod templates;
+mod today;
 mod transfer;
 
 pub use error::CoreError;
@@ -21,6 +22,10 @@ pub use model::{
 pub use search::SearchResults;
 pub use store::ProjectStore;
 pub use templates::{Template, TemplateKind, TemplateLabel, TemplateLane, TemplateModule, TemplateTask};
+pub use today::{
+    Reminder, ReminderKind, ReminderSettings, TodayEntry, TodayPlan, WeeklyReview, add_days, compose as compose_today,
+    reminder as today_reminder, weekday, weekly_review,
+};
 pub use transfer::{ImportMode, ImportSummary};
 
 /// The `openboard` command, for the app's executable when it starts under that name.

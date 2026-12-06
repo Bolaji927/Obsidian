@@ -36,6 +36,8 @@ pub struct Settings {
     pub server_token: String,
     /// What the last Markdown export included, to start from next time.
     pub markdown: openboard_core::MarkdownOptions,
+    /// The day each reminder last showed, by kind, so it shows once a day.
+    pub reminders_shown: std::collections::HashMap<String, String>,
 }
 
 impl Default for Settings {
@@ -63,6 +65,7 @@ impl Default for Settings {
             server_url: String::new(),
             server_token: String::new(),
             markdown: openboard_core::MarkdownOptions::default(),
+            reminders_shown: Default::default(),
         }
     }
 }

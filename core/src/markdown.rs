@@ -1126,7 +1126,7 @@ pub(crate) fn day(millis: i64, utc_offset_minutes: i32) -> String {
 }
 
 /// Days since 1970-01-01 for a `YYYY-MM-DD` day (Howard Hinnant's days_from_civil).
-fn days_from_civil(text: &str) -> Option<i64> {
+pub(crate) fn days_from_civil(text: &str) -> Option<i64> {
     crate::model::validate_date(text).ok().filter(|_| text != TBD)?;
     let (y, m, d): (i64, i64, i64) = (text[..4].parse().ok()?, text[5..7].parse().ok()?, text[8..].parse().ok()?);
     let y = if m <= 2 { y - 1 } else { y };

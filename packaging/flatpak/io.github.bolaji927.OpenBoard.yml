@@ -25,6 +25,8 @@ finish-args:
   - --share=network
   # Only for the optional GPU renderer (SLINT_BACKEND=winit-femtovg); the default draws on the CPU.
   - --device=dri
+  # Reminder notifications (Settings › Reminders).
+  - --talk-name=org.freedesktop.Notifications
   # The data folder outside the sandbox, so the app and an `openboard` command installed on the
   # host share one data file (see core/src/cli.rs, default_store_path).
   - --filesystem=xdg-data/OpenBoard:create

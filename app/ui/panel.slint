@@ -499,6 +499,13 @@ export component TaskPanel inherits Rectangle {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
+                        if !App.task.archived: Button {
+                            text: "Today";
+                            has-icon: true;
+                            icon: App.task-planned ? Icons.check : Icons.sun;
+                            active: App.task-planned;
+                            clicked => { Api.toggle-today(App.task.id); }
+                        }
                         Button {
                             text: App.task.pinned ? "Unpin" : "Pin";
                             has-icon: true;

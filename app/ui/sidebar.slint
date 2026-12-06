@@ -169,8 +169,16 @@ export component Sidebar inherits Rectangle {
         SidebarRow {
             icon: Icons.house;
             text: "Home";
-            selected: App.project-index == -1;
+            selected: App.project-index == -1 && !App.today-open;
             clicked => { Api.go-home(); }
+        }
+
+        SidebarRow {
+            icon: Icons.sun;
+            text: "Today";
+            trailing: App.today-open-count > 0 ? App.today-open-count : "";
+            selected: App.project-index == -1 && App.today-open;
+            clicked => { Api.go-today(); }
         }
 
         Rectangle { height: 8px; }

@@ -1,0 +1,493 @@
+// Today: the work items picked for a day, what could be added (overdue, due, carried over), the
+// check-in that the day's reminders open, and the weekly review.
+import { ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme, Colors } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, CardItem } from "data.slint";
+import { Icon, ProjectGlyph, Button, IconButton, Panel, ProgressBar, EmptyText, InlineField, KindIcon, DueChip } from "components.slint";
+
+// A planned work item: tick it done, open it, move it to tomorrow, or take it off the day.
+export component TodayRow inherits Rectangle {
+    in property <CardItem> card;
+    in property <bool> planned: true;
+    in property <bool> compact: false;
+    property <bool> done: card.status == 3;
+    height: 36px;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: card.ref + " " + card.title;
+    touch := TouchArea {
+        clicked => { Api.open-task("", card.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 9px;
+        if planned: Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            border-width: done ? 0 : 1.5px;
+            border-color: check-touch.has-hover ? Theme.accent : Theme.text-3;
+            background: done ? Theme.green : transparent;
+            accessible-role: checkbox;
+            accessible-checked: done;
+            accessible-label: "Done";
+            accessible-action-default => { Api.mark-done(card.id); }
+            if done: Icon {
+                source: Icons.check;
+                size: 13px;
+                tint: white;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            check-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Api.mark-done(card.id); }
+            }
+        }
+        if !planned: IconButton {
+            icon: Icons.circle-plus;
+            tint: Theme.accent;
+            tooltip: "Add to the day";
+            y: (parent.height - self.height) / 2;
+            clicked => { Api.plan-task(card.id); }
+        }
+        KindIcon {
+            kind: card.kind;
+            size: 16px;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: card.ref;
+            color: Theme.text-3;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            min-width: 58px;
+        }
+
+        Text {
+            text: card.title;
+            color: done ? Theme.text-3 : Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if !compact && card.project != "": HorizontalLayout {
+            spacing: 5px;
+            ProjectGlyph {
+                icon: card.project-icon;
+                emoji: card.project-emoji;
+                tint: card.project-color;
+                size: 13px;
+                y: (parent.height - self.height) / 2;
+            }
+
+            Text {
+                text: card.project;
+                color: Theme.text-3;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                max-width: 120px;
+                overflow: elide;
+            }
+        }
+        if card.due != "": DueChip {
+            text: card.due;
+            tone: card.due-tone;
+            y: (parent.height - self.height) / 2;
+        }
+        if planned && !done: IconButton {
+            icon: Icons.arrow-right;
+            tooltip: "Move to tomorrow";
+            y: (parent.height - self.height) / 2;
+            clicked => { Api.plan-tomorrow(card.id); }
+        }
+        if planned: IconButton {
+            icon: Icons.x;
+            icon-size: 12px;
+            tooltip: "Take off the day";
+            y: (parent.height - self.height) / 2;
+            clicked => { Api.unplan-task(card.id); }
+        }
+    }
+}
+
+// Search open work items to add to the day.
+component AddToDay inherits VerticalLayout {
+    in property <bool> compact: false;
+    spacing: 4px;
+    field := InlineField {
+        placeholder: "Add a work item to the day… (type to search)";
+        changed text => { Api.today-search(self.text); }
+        accepted(text) => {
+            if App.today-results.length > 0 {
+                Api.plan-task(App.today-results[0].id);
+                self.text = "";
+            }
+        }
+        cancelled => { self.text = ""; }
+    }
+    if field.text != "": VerticalLayout {
+        for card in App.today-results: TodayRow {
+            card: card;
+            planned: false;
+            compact: compact;
+        }
+        if App.today-results.length == 0: EmptyText {
+            text: "No open work items match.";
+        }
+    }
+}
+
+// A list of work items that could join the day.
+component Suggestions inherits Panel {
+    in property <[CardItem]> cards;
+    in property <bool> compact: false;
+    VerticalLayout {
+        for card in cards: TodayRow {
+            card: card;
+            planned: false;
+            compact: compact;
+        }
+    }
+}
+
+export component TodayPage inherits Rectangle {
+    ScrollView {
+        VerticalLayout {
+            padding: 32px;
+            padding-left: 40px;
+            padding-right: 40px;
+            spacing: 18px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: App.today-title;
+                        color: Theme.text;
+                        font-size: Theme.font-large;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: App.today-subtitle;
+                        color: Theme.text-2;
+                        font-size: 13px;
+                    }
+                }
+
+                IconButton {
+                    icon: Icons.chevron-left;
+                    tooltip: "The day before";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.today-shift(-1); }
+                }
+
+                Button {
+                    text: "Today";
+                    enabled: App.today-offset != 0;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.today-shift(0); }
+                }
+
+                IconButton {
+                    icon: Icons.chevron-right;
+                    tooltip: "The day after";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.today-shift(1); }
+                }
+
+                Button {
+                    text: "Weekly review";
+                    has-icon: true;
+                    icon: Icons.history;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.open-review(); }
+                }
+            }
+
+            Panel {
+                title: App.today-total == 0 ? "Planned" : "Planned · " + App.today-done + " of " + App.today-total + " done";
+                icon: Icons.sun;
+                if App.today-total > 0: ProgressBar {
+                    fraction: App.today-done / App.today-total;
+                    tint: Theme.green;
+                }
+                VerticalLayout {
+                    for card in App.today-planned: TodayRow {
+                        card: card;
+                    }
+                }
+
+                if App.today-total == 0: EmptyText {
+                    text: "Nothing planned. Add work items from the lists below, by searching, or with Add to Today in a work item's panel.";
+                    wrap: word-wrap;
+                }
+                AddToDay { }
+                if App.today-total > App.today-done: HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "Move what's open to the next day";
+                        has-icon: true;
+                        icon: Icons.arrow-right;
+                        clicked => { Api.move-open-tomorrow(); }
+                    }
+                }
+            }
+
+            if App.today-overdue.length > 0: Suggestions {
+                title: "Overdue";
+                icon: Icons.circle-alert;
+                cards: App.today-overdue;
+            }
+            if App.today-due.length > 0: Suggestions {
+                title: "Due this day";
+                icon: Icons.calendar;
+                cards: App.today-due;
+            }
+            if App.today-carried.length > 0: Suggestions {
+                title: "Still open from " + App.today-carried-from;
+                icon: Icons.history;
+                cards: App.today-carried;
+            }
+        }
+    }
+}
+
+// What a reminder opens in the app: the prompt, the day's items to tick off or move, and more to add.
+export component CheckinSheet inherits Rectangle {
+    Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => { Api.checkin-close(); }
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 50px;
+        width: min(640px, parent.width - 60px);
+        height: min(self.preferred-height, parent.height - 80px);
+        border-radius: 14px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.control-border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000055;
+        drop-shadow-offset-y: 12px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 9px;
+                Icon {
+                    source: Icons.sun;
+                    size: 18px;
+                    tint: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Text {
+                    text: App.checkin-title;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                IconButton {
+                    icon: Icons.x;
+                    tooltip: "Close";
+                    clicked => { Api.checkin-close(); }
+                }
+            }
+
+            Text {
+                text: App.checkin-body;
+                color: Theme.text-2;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                min-height: 80px;
+                preferred-height: inner.preferred-height;
+                inner := VerticalLayout {
+                    spacing: 6px;
+                    padding-right: 14px;
+                    alignment: start;
+                    for card in App.today-planned: TodayRow {
+                        card: card;
+                        compact: true;
+                    }
+                    if App.today-total == 0: EmptyText {
+                        text: "Nothing planned yet.";
+                    }
+                    AddToDay {
+                        compact: true;
+                    }
+                    if App.checkin-suggestions.length > 0: Text {
+                        text: "Could join today";
+                        color: Theme.text-3;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                    }
+                    for card in App.checkin-suggestions: TodayRow {
+                        card: card;
+                        planned: false;
+                        compact: true;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Open Today";
+                    has-icon: true;
+                    icon: Icons.sun;
+                    clicked => {
+                        Api.checkin-close();
+                        Api.go-today();
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                if App.today-total > App.today-done && App.checkin-kind >= 2: Button {
+                    text: "Move open to tomorrow";
+                    clicked => { Api.move-open-tomorrow(); }
+                }
+                Button {
+                    text: "Done";
+                    prominent: true;
+                    clicked => { Api.checkin-close(); }
+                }
+            }
+        }
+    }
+}
+
+// The weekly review, as Markdown to read, copy, or keep.
+export component ReviewSheet inherits Rectangle {
+    Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => { App.review-open = false; }
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 40px;
+        width: min(700px, parent.width - 60px);
+        height: min(640px, parent.height - 60px);
+        border-radius: 14px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.control-border;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000055;
+        drop-shadow-offset-y: 12px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 9px;
+                Icon {
+                    source: Icons.history;
+                    size: 18px;
+                    tint: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Text {
+                    text: "Weekly review";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                IconButton {
+                    icon: Icons.x;
+                    tooltip: "Close";
+                    clicked => { App.review-open = false; }
+                }
+            }
+
+            Text {
+                text: App.review-summary;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            review := TextEdit {
+                vertical-stretch: 1;
+                read-only: true;
+                font-size: 12.5px;
+                text: App.review-text;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                IconButton {
+                    icon: Icons.chevron-left;
+                    tooltip: "The week before";
+                    clicked => { Api.review-shift(-1); }
+                }
+
+                IconButton {
+                    icon: Icons.chevron-right;
+                    tooltip: "The week after";
+                    clicked => { Api.review-shift(1); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Button {
+                    text: "Copy";
+                    has-icon: true;
+                    icon: Icons.copy;
+                    clicked => {
+                        review.select-all();
+                        review.copy();
+                        review.clear-selection();
+                        Api.markdown-copied();
+                    }
+                }
+
+                Button {
+                    text: "Done";
+                    prominent: true;
+                    clicked => { App.review-open = false; }
+                }
+            }
+        }
+    }
+}
