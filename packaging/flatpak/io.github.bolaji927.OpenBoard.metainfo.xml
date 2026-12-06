@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.0" date="2026-12-06">
+      <description>
+        <p>A calendar of due dates, per project and across all projects: drag a work item to a day, or to the TBD and no-date lists. Time tracking with one running timer, a time log, and estimates, with totals on cards. A timesheet per project for any date range, grouped by work item or module, as Markdown or CSV. Export a calendar month as a printable PDF or PNG, a Markdown grid, or an agenda.</p>
+      </description>
+    </release>
     <release version="0.2.7" date="2026-12-06">
       <description>
         <p>Markdown export layouts, including a Work plan of task cards, tables and checklists; grouping, sorting, due-date ranges, module picks, a limit per module, and saved presets. Due dates can be TBD.</p>

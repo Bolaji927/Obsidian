@@ -209,6 +209,37 @@ planned days went, ready to copy as Markdown. Change the times, the review day, 
 
 Agents can plan the day and write the review too: `get_today`, `plan_today`, and `weekly_review`.
 
+### Calendar and time tracking
+
+**Calendar** (Ctrl L, or L in the web app) shows a month of due dates for every project, colored by
+project; each project has its own under its name in the sidebar. Drag a card to another day to change
+its due date, or onto the **TBD** and **No due date** lists beside the month. Done items show struck
+through, unless you turn them off.
+
+Each work item can have an **estimate** (`4h`, `1h 30m`, `90m`, `1:30`) and a **time log**. Start the
+timer in the task panel, or with Ctrl . (`.` in the web app); only one runs at a time, so starting
+another stops it, and the running one shows in the sidebar wherever you are. A timer that has run four
+hours asks whether you're still on it (on your phone too, with phone notifications on). Log time you
+spent by hand with a length and a day; an earlier day's time starts at 9:00. Cards show the time
+spent, against the estimate when there is one; the weekly review adds a section on where the week's
+time went.
+
+Each project's **Time** page is its timesheet: this week, last week, this month, last month, all, or
+any two days, grouped by work item or by module, with each entry's start and end times. Copy it, or
+save it as Markdown or CSV for a spreadsheet or an invoice.
+
+**Export** on the calendar saves one to six months:
+
+- **PDF or PNG**: a printable page per month, landscape or portrait, A4 or Letter, with a legend of
+  project colors and the TBD items underneath. The web app opens the browser's print dialog; choose
+  Save as PDF.
+- **Markdown grid**: a table per month that reads as a calendar in Obsidian.
+- **Agenda**: Markdown checklists by week and day.
+
+Agents can see the calendar, run timers, log time, and write timesheets and calendars too:
+`get_calendar`, `start_timer`, `stop_timer`, `log_time`, `list_time`, `export_timesheet`, and
+`export_calendar`.
+
 ### Syncing the desktop app
 
 In **Settings › Sync**, enter the server's address (`https://openboard.<tailnet>.ts.net`, or
@@ -242,13 +273,17 @@ Moving from the Mac? Export from the Mac app (File › Export), then
 - **Task panel** beside the board, with Details and **History**: every change to a work item, what it
   was and what it became, with the time.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
-  Labels, Archive, then pins and folding sections. Ctrl 1–9 or Ctrl Alt ←/→ switch projects, and the
+  Labels, Calendar, Time, Archive, then pins and folding sections. Ctrl 1–9 or Ctrl Alt ←/→ switch projects, and the
   window takes the new project's colors.
 - **A theme per project**: up to three colors, a light, dark or system sidebar, intensity, and grain,
   with an icon or any emoji (Ctrl Shift T).
 - **Home** (Ctrl 0): what's overdue, due this week, and in progress across every project.
 - **Today** (Ctrl T): plan the day, with check-ins through it and a weekly review on Friday, as desktop
   notifications and phone pushes.
+- **Calendar** (Ctrl L): due dates by month, per project or across all of them; drag a card to a day.
+  Export a month as a printable PDF or PNG, a Markdown grid, or an agenda.
+- **Time tracking**: a timer (Ctrl .), a time log, and estimates, with totals on cards and in the task
+  panel, and a timesheet per project as Markdown or CSV.
 - **Undo** (Ctrl Z, Ctrl Shift Z to redo) for changes to work items and the day's plan, in the app and
   the web app.
 - **Ctrl K** searches every project (titles, ids, notes, labels, modules) and runs commands.
@@ -323,6 +358,8 @@ The Mac app's ⌘ shortcuts use Ctrl here.
 | Home | Ctrl 0 |
 | Today | Ctrl T |
 | Selected item on today's plan | Ctrl D |
+| Calendar (all projects) | Ctrl L |
+| Start or stop the timer on the selected item | Ctrl . |
 | Undo / redo | Ctrl Z / Ctrl Shift Z |
 | Project 1–9 | Ctrl 1–9 |
 | Next / previous project | Ctrl Alt → / ← |

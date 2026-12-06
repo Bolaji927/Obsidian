@@ -115,6 +115,19 @@ export component MainWindow inherits Window {
                     Api.go-today();
                     return accept;
                 }
+                if event.text == "l" {
+                    Api.go-calendar();
+                    return accept;
+                }
+                if event.text == "." {
+                    // The selected work item's timer; with none selected, stop the running one.
+                    if App.selected-task != "" && !(App.timer-running && App.timer-task == App.selected-task) {
+                        Api.start-timer(App.selected-task);
+                    } else if App.timer-running {
+                        Api.stop-timer();
+                    }
+                    return accept;
+                }
                 if event.text == "z" {
                     Api.undo();
                     return accept;

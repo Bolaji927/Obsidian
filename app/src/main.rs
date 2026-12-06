@@ -166,6 +166,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             state.reminder_tick(&ui);
             state.fill_timer(&ui);
+            state.timer_reminder(&ui);
             let app = ui.global::<App>();
             if app.get_can_undo() != state.history.can_undo() || app.get_can_redo() != state.history.can_redo() {
                 app.set_can_undo(state.history.can_undo());
@@ -678,6 +679,8 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
                     }
                     "new-project" => app.set_new_project_open(true),
                     "home" => s.go_home(),
+                    "calendar" => s.go_calendar(),
+                    "timesheet" if s.destination.is_some() => s.page = 6,
                     "layout" => {
                         s.settings.work_layout =
                             if s.settings.work_layout == "list" { "kanban" } else { "list" }.into();

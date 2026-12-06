@@ -17,6 +17,9 @@ use crate::dates;
 use crate::state::State;
 use crate::{App, CalendarDayItem, CardItem, MainWindow, TimeRow};
 
+/// How long a timer runs before the app asks whether it should still run, as the server does.
+const LONG_TIMER_MINUTES: i64 = 4 * 60;
+
 /// Cards a day shows before "+3 more".
 const SHOWN_PER_DAY: usize = 3;
 
@@ -41,6 +44,8 @@ pub struct Planner {
     /// The calendar export sheet's choices, and its format: `pdf`, `png`, `grid`, or `agenda`.
     pub export: openboard_core::CalendarExportOptions,
     pub export_kind: String,
+    /// The running entry already asked about for running long.
+    pub warned_timer: String,
 }
 
 impl Default for Planner {
@@ -58,6 +63,7 @@ impl Default for Planner {
             running: None,
             export: Default::default(),
             export_kind: "pdf".into(),
+            warned_timer: String::new(),
         }
     }
 }
@@ -153,6 +159,27 @@ impl State {
             app.set_timer_running(true);
         }
         app.set_timer_elapsed(elapsed(now_millis() - entry.started_at).into());
+    }
+
+    /// Once a timer has run `LONG_TIMER_MINUTES`, asks whether it should still run: a notification
+    /// and a toast, once per entry. (The server sends the same to the phone.)
+    pub fn timer_reminder(&mut self, ui: &MainWindow) {
+        let Some(entry) = &self.planner.running else { return };
+        let minutes = entry.minutes(now_millis());
+        if minutes < LONG_TIMER_MINUTES || self.planner.warned_timer == entry.id {
+            return;
+        }
+        self.planner.warned_timer = entry.id.clone();
+        let label = self
+            .find_task(&entry.task_id)
+            .map(|t| {
+                let key = self.project(&t.project_id).map(|p| p.key.clone()).unwrap_or_default();
+                format!("{key}-{} {}", t.number, t.title)
+            })
+            .unwrap_or_else(|| "a work item".into());
+        let text = format!("The timer on {label} has run {}. Still on it?", openboard_core::format_minutes(minutes));
+        crate::today::notify("Still working?", &text);
+        Self::toast(ui, text);
     }
 
     // ---------- Calendar ----------

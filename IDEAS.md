@@ -2,13 +2,12 @@
 
 A list of possible features, not a plan. Sizes are rough: **S** is about an afternoon, **M** a day or
 two, **L** several days. Ideas that are already built (undo, offline desktop, the weekly review,
-Today with check-in reminders) have been taken out.
+Today with check-in reminders, the calendar, time tracking and timesheets) have been taken out.
 
 ### Planning and dates
 | Idea | How it could work | Size |
 |---|---|---|
 | **Recurring work items** | A repeat rule ("every Monday", "monthly on the 1st") on a work item. Marking it done makes the next one with the next due date. | M |
-| **Calendar view** | A month grid of due dates. Drag a card to a day to change its date; TBD items sit in a side list. | M–L |
 | **Start dates** | An optional start date, so a work item covers a span. It feeds the calendar and an "upcoming" filter. | S–M |
 | **Due-date reminders** | A notification a set time before a work item is due. Desktop notifications and ntfy phone pushes already work for the Today check-ins, so this only adds the timing. | S–M |
 | **TBD nudges** | Home lists items that have been TBD for more than two weeks, so they don't sit forever. | S |
@@ -37,7 +36,7 @@ Today with check-in reminders) have been taken out.
 | **Markdown import** | Paste a checklist or a list of headings and get work items, which is the reverse of the export. | M |
 | **PDF / print of the Work plan** | Print the cards to PDF, three to a row, from the export sheet. | S–M |
 | **Work plan on share links** | A read-only share link can show the board as Work plan cards, for clients or teammates. | S |
-| **Calendar feed** | Your server provides a private calendar link of due dates to subscribe to in Google or Apple Calendar. | S–M |
+| **Calendar feed** | Your server provides a private calendar link of due dates to subscribe to in Google or Apple Calendar. The calendar export's `.ics` option would share most of the work. | S–M |
 | **CSV export** | For spreadsheets. | S |
 
 ### Sync, server and phone
@@ -45,7 +44,7 @@ Today with check-in reminders) have been taken out.
 |---|---|---|
 | **Web app that opens offline** | The web app can already go on the home screen with its icon. A service worker would let it open, and show the last copy, with no connection. | M |
 | **Server backups somewhere else** | The server already keeps 14 daily backups next to its data. It could also copy them to a second place, such as another TrueNAS dataset. | S–M |
-| **Update check** | The desktop app says "0.2.8 is available" with a link. | S |
+| **Update check** | The desktop app says "0.3.1 is available" with a link. | S |
 | **Windows installer, Flathub listing** | Easier installs and updates than downloading from GitHub. | M each |
 
 ### Agents

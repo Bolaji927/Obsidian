@@ -844,11 +844,11 @@ function commands() {
     { label: 'Home', icon: 'house', sub: 'Alt 0', run: () => go('home') },
     { label: 'Today', icon: 'sun', sub: 'T', run: () => { view.todayOffset = 0; go('today'); } },
     { label: 'Weekly review', icon: 'history', run: () => openReview(0) },
-    { label: 'Calendar, all projects', icon: 'calendar', run: () => go('calendar-all') },
+    { label: 'Calendar, all projects', icon: 'calendar', sub: 'L', run: () => go('calendar-all') },
     p && { label: `${p.name} calendar`, icon: 'calendar', run: () => go('calendar') },
     p && { label: `${p.name} timesheet`, icon: 'clock', run: () => go('time') },
-    view.task && I.task.get(view.task) && { label: isTiming(view.task) ? 'Stop the timer' : `Start a timer on ${ref(I.task.get(view.task))}`, icon: isTiming(view.task) ? 'square' : 'play', run: () => toggleTimer(view.task) },
-    !view.task && I.running && { label: 'Stop the timer', icon: 'square', run: () => stopTimer() },
+    view.task && I.task.get(view.task) && { label: isTiming(view.task) ? 'Stop the timer' : `Start a timer on ${ref(I.task.get(view.task))}`, icon: isTiming(view.task) ? 'square' : 'play', sub: '.', run: () => toggleTimer(view.task) },
+    !view.task && I.running && { label: 'Stop the timer', icon: 'square', sub: '.', run: () => stopTimer() },
     (view.page === 'calendar' || view.page === 'calendar-all') && { label: 'Export the calendar month', icon: 'download', run: () => openCalendarExport() },
     { label: 'Undo', icon: 'undo-2', sub: `${MOD}Z`, run: () => undo(false) },
     p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
@@ -2970,6 +2970,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'n' || e.key === 'c') { e.preventDefault(); return newTask(); }
   if (e.key === 't') { e.preventDefault(); view.todayOffset = 0; return go('today'); }
   if (e.key === 'd' && view.task) { e.preventDefault(); return toggleToday(view.task); }
+  if (e.key === 'l') { e.preventDefault(); return go('calendar-all'); }
+  if (e.key === '.') { e.preventDefault(); if (view.task && !isTiming(view.task)) return startTimer(view.task); if (I.running) return stopTimer(); return; }
   if (e.key === ']') return moveSelected(1);
   if (e.key === '[') return moveSelected(-1);
 });

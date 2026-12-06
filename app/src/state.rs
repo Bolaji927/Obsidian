@@ -1675,10 +1675,12 @@ impl State {
 
     pub fn search(&mut self, ui: &MainWindow, query: &str) {
         let mut hits: Vec<(Hit, SearchHit)> = Vec::new();
-        let commands: [(&'static str, &str, Image); 9] = [
+        let commands: [(&'static str, &str, Image); 11] = [
             ("new-task", "New work item", crate::ui_icon(ui, "square-pen")),
             ("new-project", "New project", crate::ui_icon(ui, "plus")),
             ("home", "Go to Home", crate::ui_icon(ui, "house")),
+            ("calendar", "Calendar, all projects (Ctrl L)", crate::ui_icon(ui, "calendar")),
+            ("timesheet", "Project timesheet", crate::ui_icon(ui, "clock")),
             ("layout", "Switch Kanban and List", crate::ui_icon(ui, "columns-3")),
             ("theme", "Edit project theme", crate::ui_icon(ui, "palette")),
             ("settings", "Settings", crate::ui_icon(ui, "settings")),

@@ -99,7 +99,7 @@ fn local_zone() -> String {
 }
 
 /// Shows a desktop notification. Where there is no notification service it does nothing.
-fn notify(title: &str, body: &str) {
+pub(crate) fn notify(title: &str, body: &str) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         let title = title.to_string();

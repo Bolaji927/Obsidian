@@ -28,9 +28,9 @@ openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--
 openboard show WEB-12                               one item with notes and change history
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--estimate 4h] [--label Bug] [--label Design] [--module Launch] [--top]
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
-              [--priority …] [--type …] [--due 2026-12-01 | --no-due]
+              [--priority …] [--type …] [--due 2026-12-01 | --no-due] [--estimate 2h | --estimate ""]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
@@ -50,6 +50,20 @@ openboard today [DAY]                               the day's plan: planned item
 openboard plan WEB-12 WEB-14 [--day DAY] [--remove] add items to a day's plan (today by default)
 openboard plan --move-open-to DAY [--day DAY]       move the plan's open items to another day
 openboard review [DAY]                              the weekly review of the week holding DAY
+openboard calendar [WEB] [2026-12] [--all]          a month of due dates (every project without WEB),
+                                                    with the TBD and undated items
+openboard calendar-export [WEB…] [--month 2026-12] [--months N] [--format page|grid|agenda]
+              [--show id,project,priority,time] [--no-done] [--no-tbd] [--undated] [--empty-days]
+              [--front-matter] [--portrait] [--letter] [--out FILE]
+                                                    the month to print (SVG pages) or keep (Markdown)
+openboard start WEB-12 [--note …]                   start the timer (the running one stops)
+openboard stop [--note …]                           stop the timer
+openboard log WEB-12 1h30m [--day DAY] [--start 09:00] [--end 10:30] [--note …] [--utc-offset -05:00]
+                                                    log time spent by hand
+openboard time WEB-12|WEB [--from DAY] [--to DAY] [--range this_week|…]
+                                                    the time logged, entry by entry, with totals
+openboard timesheet WEB [--from DAY] [--to DAY] [--range this_week|last_week|this_month|…]
+              [--group-by task|module] [--format markdown|csv] [--module NAME]… [--out FILE]
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
@@ -66,7 +80,9 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`,
 `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`,
-`export_markdown`, `get_today`, `plan_today`, `weekly_review`, `archive_task`, `restore_task`.
+`export_markdown`, `get_today`, `plan_today`, `weekly_review`, `get_calendar`, `start_timer`,
+`stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `archive_task`,
+`restore_task`.
 
 An OpenBoard server (`openboard-server`) serves the same tools over HTTP at `/api/mcp`, on the data
 every synced device shares: `claude mcp add --transport http openboard https://<server>/api/mcp
@@ -86,6 +102,29 @@ phone pushes from the server) ask about the plan.
 `weekly_review` sums up a week, Monday to Sunday: done, created, slipped (due that week, still open),
 overdue, in progress, due next week, TBD, and how the planned days went, as Markdown. Asked to write
 the review, start from it and add what stands out; keep the person's own words for their work items.
+
+## Calendar and time
+
+`get_calendar` (the command's `calendar`) is a month of due dates, Monday first, for one project or
+every project, with the open work items due TBD or with no due date. To move an item to a day, change
+its due date.
+
+Each work item can have an estimate (`--estimate 4h`; `1h 30m`, `90m`, `1.5h`, and `1:30` all work)
+and a time log. One timer runs at a time: `start_timer` stops the one that was running, and a long
+timer gets a reminder. `log_time` adds time by hand: a duration (ending now, or from `start`), or a
+start and an end on a day. Clock times are UTC unless `utc_offset` says otherwise, so pass the person's
+offset when you know it. `list_time` shows the entries of a work item or a project; `get_task` shows
+an item's estimate and total. Log only time the person spent or asked you to log.
+
+`export_timesheet` (the command's `timesheet`) writes a project's time between two days, or over a
+`range`, as Markdown or CSV: entries grouped by work item or by module, each with its day, start, end,
+length, and note, with totals.
+
+`export_calendar` (the command's `calendar-export`) writes one or more months of due dates: `page` is
+an SVG page per month to print (landscape A4 unless `--portrait` or `--letter`; `--out cal.svg` writes
+`cal-2026-12.svg` and so on), `grid` is Markdown with a table per month that reads as a calendar in
+Obsidian, and `agenda` is Markdown checklists by week and day. `--show` picks what each item shows:
+`id`, `project`, `priority`, `time`.
 
 ## Templates
 
@@ -141,8 +180,8 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 ## Layout
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
-  - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/markdown.rs` a board as Markdown, grouped by module, with the details picked (`MarkdownOptions`). `src/templates.rs` board and module templates (a `template` table, content as JSON; saved, used, exported in full exports). `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/markdown.rs` a board as Markdown, grouped by module, with the details picked (`MarkdownOptions`). `src/templates.rs` board and module templates (a `template` table, content as JSON; saved, used, exported in full exports). `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script. `src/time.rs` time entries (one running timer at a time), estimates, `parse_minutes`, and the timesheet (Markdown or CSV). `src/calendar.rs` a month of due dates. `src/calendar_export.rs` the calendar export: an SVG page per month to print, a Markdown grid, or an agenda (`CalendarExportOptions`); the desktop app draws the pages as PNG or PDF with resvg (`app/src/print.rs`), and the web app prints them.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `get_calendar`, `start_timer`, `stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `Sources/OpenBoardCore/` and `Sources/OpenBoardCoreFFI/include/` are generated by `build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
   - Window (`ContentView.swift`): no title bar and no split view. The sidebar and the page sit side by side on one background (sidebar material plus the project theme); the page is a rounded card inset by the page frame (Settings > Appearance, ⌥⌘F), so sidebar and frame read as one surface. The sidebar resizes by its edge (210 to 320 pt) and hides with ⌘S (`model.isSidebarVisible`); hidden, it takes the traffic lights with it and peeks in from the left edge. The selected work item opens in `TaskPanel` (`TaskDetailView.swift`) on the right, on the same background, with Details and History tabs. Title and notes save after a 2 s pause, on Return, on leaving the field, or with the ✓ that shows while they're unsaved; everything else saves at once. The store folds a title or notes change into the previous one to the same field within a minute (`record_text`), so History shows one entry per edit. Replacing the `.sidebar` command group drops groups placed `before: .sidebar`, so the View menu items all live in one `CommandGroup(replacing: .sidebar)`.
