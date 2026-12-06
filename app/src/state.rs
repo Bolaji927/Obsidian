@@ -7,16 +7,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use openboard_core::{
-    ImportMode, Lane, Module, NewProject, PinKind, Priority, Project, ProjectStore, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, TemplateKind, ThemeMode,
+    ImportMode, Lane, MarkdownOptions, Module, NewProject, PinKind, Priority, Project, ProjectStore, TaskItem,
+    TaskKind, TaskLabel, TaskStatus, TemplateKind, ThemeMode,
 };
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
-    App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, ModuleItem, PinItem,
-    ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
+    App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, MarkdownChoice, ModuleItem,
+    PinItem, ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
 };
 use crate::{dates, icons};
 
@@ -379,6 +379,7 @@ impl State {
 
         self.fill_sidebar(ui);
         self.fill_templates(ui);
+        self.fill_markdown(ui);
         self.fill_board(ui);
         if self.destination.is_none() {
             self.fill_home(ui, &all_tasks);
@@ -445,6 +446,101 @@ impl State {
         app.set_space_pins(model(pins));
         app.set_space_modules(model(modules.iter().map(|m| self.module_item(m, &tasks)).collect()));
         app.set_space_labels(model(labels.iter().map(|l| self.label_item(l, &tasks, None)).collect()));
+    }
+
+    /// The Markdown export sheet: its check boxes, in rows, and the preview, while it's open.
+    fn fill_markdown(&self, ui: &MainWindow) {
+        let app = ui.global::<App>();
+        if !app.get_markdown_open() {
+            return;
+        }
+        let Some(project) = self.destination.as_ref().and_then(|id| self.project(id)) else {
+            app.set_markdown_open(false);
+            return;
+        };
+        let o = &self.settings.markdown;
+        let choice = |key: &str, label: &str, on: bool| MarkdownChoice { key: key.into(), label: label.into(), on };
+        let details = vec![
+            choice("ids", "Id", o.ids),
+            choice("lane", "Lane", o.lane),
+            choice("priority", "Priority", o.priority),
+            choice("kind", "Type", o.kind),
+            choice("labels", "Labels", o.labels),
+            choice("due", "Due date", o.due),
+            choice("notes", "Notes", o.notes),
+            choice("created", "Created", o.created),
+            choice("completed", "Completed", o.completed),
+        ];
+        let parts = vec![
+            choice("summary", "Summary line", o.summary),
+            choice("board_notes", "Board notes", o.board_notes),
+            choice("module_descriptions", "Module descriptions", o.module_descriptions),
+            choice("include_done", "Done items", o.include_done),
+            choice("include_archived", "Archived items", o.include_archived),
+        ];
+        let rows = |items: Vec<MarkdownChoice>, per_row: usize| -> ModelRc<ModelRc<MarkdownChoice>> {
+            model(items.chunks(per_row).map(|row| model(row.to_vec())).collect())
+        };
+        app.set_markdown_detail_rows(rows(details, 5));
+        app.set_markdown_part_rows(rows(parts, 3));
+        app.set_markdown_checklist(o.checklist);
+        app.set_markdown_project(project.name.clone().into());
+        let text = self.store.export_project_markdown(project.id.clone(), self.markdown_options());
+        app.set_markdown_preview(text.unwrap_or_else(|e| format!("Couldn't make the Markdown: {e}")).into());
+    }
+
+    fn markdown_options(&self) -> MarkdownOptions {
+        MarkdownOptions {
+            today: dates::string(dates::today()),
+            utc_offset_minutes: dates::utc_offset_minutes(),
+            ..self.settings.markdown.clone()
+        }
+    }
+
+    pub fn set_markdown_choice(&mut self, key: &str, on: bool) {
+        let o = &mut self.settings.markdown;
+        let field = match key {
+            "ids" => &mut o.ids,
+            "lane" => &mut o.lane,
+            "priority" => &mut o.priority,
+            "kind" => &mut o.kind,
+            "labels" => &mut o.labels,
+            "due" => &mut o.due,
+            "notes" => &mut o.notes,
+            "created" => &mut o.created,
+            "completed" => &mut o.completed,
+            "summary" => &mut o.summary,
+            "board_notes" => &mut o.board_notes,
+            "module_descriptions" => &mut o.module_descriptions,
+            "include_done" => &mut o.include_done,
+            "include_archived" => &mut o.include_archived,
+            "checklist" => &mut o.checklist,
+            _ => return,
+        };
+        *field = on;
+        self.settings.save();
+    }
+
+    /// Writes the open project's Markdown to a file the person picks.
+    pub fn save_markdown(&mut self, ui: &MainWindow) {
+        let Some(project) = self.destination.as_ref().and_then(|id| self.project(id)).cloned() else { return };
+        let Some(text) = Self::attempt(ui, self.store.export_project_markdown(project.id, self.markdown_options()))
+        else {
+            return;
+        };
+        let name: String = project.name.chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Markdown", &["md"])
+            .set_file_name(format!("{}.md", name.trim()))
+            .set_title("Export as Markdown")
+            .save_file()
+        else {
+            return;
+        };
+        if Self::attempt(ui, std::fs::write(&path, text)).is_some() {
+            ui.global::<App>().set_markdown_open(false);
+            Self::toast(ui, format!("Exported to {}", path.display()));
+        }
     }
 
     fn fill_templates(&self, ui: &MainWindow) {

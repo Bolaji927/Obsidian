@@ -38,15 +38,34 @@ pub fn run(mut args: Vec<String>) -> i32 {
     };
     match command {
         Command::Mcp => serve_mcp(&store),
-        Command::Tool(tool, arguments) => match agent::call(&store, tool, &arguments) {
-            Ok(value) => {
-                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
-                0
+        Command::Tool(tool, mut arguments) => {
+            // `markdown --out FILE` writes the file instead of printing the text.
+            let out = arguments.as_object_mut().and_then(|options| options.remove("out"));
+            match agent::call(&store, tool, &arguments) {
+                Ok(value) => match out.as_ref().and_then(Value::as_str) {
+                    Some(path) => write_markdown(path, &value),
+                    None => {
+                        println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+                        0
+                    }
+                },
+                Err(error) => fail(&error.to_string()),
             }
-            Err(error) => fail(&error.to_string()),
-        },
+        }
         Command::Help | Command::Refused(_) => 0,
     }
+}
+
+fn write_markdown(path: &str, value: &Value) -> i32 {
+    let Some(text) = value.get("markdown").and_then(Value::as_str) else {
+        return fail("--out works with the markdown command.");
+    };
+    if let Err(error) = std::fs::write(path, text) {
+        return fail(&format!("Couldn't write {path}: {error}"));
+    }
+    let project = value.get("project").cloned().unwrap_or(Value::Null);
+    println!("{}", serde_json::json!({ "project": project, "written": path, "bytes": text.len() }));
+    0
 }
 
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.

@@ -4,6 +4,7 @@ pub mod agent;
 pub mod cli;
 mod db;
 mod error;
+mod markdown;
 mod model;
 pub mod previous;
 mod search;
@@ -12,6 +13,7 @@ mod templates;
 mod transfer;
 
 pub use error::CoreError;
+pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions};
 pub use model::{
     Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
     TaskStatus, ThemeMode,

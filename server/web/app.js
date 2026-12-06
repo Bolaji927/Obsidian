@@ -760,7 +760,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -788,6 +788,7 @@ function commands() {
     { label: 'Export everything', icon: 'download', run: () => exportData() },
     p && { label: `Share ${p.name} (read-only link)`, icon: 'link', run: () => openShare(p) },
     p && { label: `Export ${p.name}`, icon: 'download', run: () => exportData(p) },
+    p && { label: `Export ${p.name} as Markdown`, icon: 'file-text', run: () => openMarkdown(p) },
     { label: 'Import…', icon: 'upload', run: () => importData() },
     { label: 'Settings', icon: 'settings', sub: `${MOD},`, run: () => openOverlay('settings') },
   ];
@@ -1236,6 +1237,72 @@ const shareActions = {
   },
 };
 
+/* ---------- Markdown export ---------- */
+
+// The details each work item can show, and the rest of the file; the keys are MarkdownOptions fields.
+const MD_DETAILS = [['ids', 'Id'], ['lane', 'Lane'], ['priority', 'Priority'], ['kind', 'Type'], ['labels', 'Labels'], ['due', 'Due date'], ['notes', 'Notes'], ['created', 'Created'], ['completed', 'Completed']];
+const MD_PARTS = [['summary', 'Summary line'], ['board_notes', 'Board notes'], ['module_descriptions', 'Module descriptions'], ['include_done', 'Done items'], ['include_archived', 'Archived items']];
+const MD_DEFAULTS = { ids: true, lane: true, priority: true, kind: true, labels: true, due: true, notes: true, created: false, completed: false, summary: true, board_notes: true, module_descriptions: true, include_done: true, include_archived: false, checklist: false };
+function markdownChoices() {
+  try { return { ...MD_DEFAULTS, ...JSON.parse(localStorage.getItem('openboard.markdown') || '{}') }; } catch { return { ...MD_DEFAULTS }; }
+}
+function openMarkdown(p = project()) {
+  if (!p) return;
+  openOverlay('markdown', { pid: p.id, o: markdownChoices(), text: null, shown: 'formatted' });
+  refreshMarkdown();
+}
+let markdownAsked = 0;
+async function refreshMarkdown() {
+  if (overlay?.kind !== 'markdown') return;
+  const { pid, o } = overlay;
+  localStorage.setItem('openboard.markdown', JSON.stringify(o));
+  const asked = ++markdownAsked;
+  const body = await api('markdown', { project_id: pid, options: { ...o, today: today(), utc_offset_minutes: -new Date().getTimezoneOffset() } }).catch(() => null);
+  if (asked !== markdownAsked || overlay?.kind !== 'markdown' || !body) return;
+  overlay.text = body.markdown;
+  renderOverlay();
+}
+function markdownHTML() {
+  const o = overlay, p = I.project.get(o.pid), c = o.o;
+  const boxes = (list) => list.map(([k, label]) => `<label class="check"><input type="checkbox" ${c[k] ? 'checked' : ''} data-change="md-option" data-k="${k}">${label}</label>`).join('');
+  const seg = (key, options, value) => `<div class="seg">${options.map(([v, label]) => `<button class="${value === v ? 'on' : ''}" data-act="${key}" data-v="${v}">${label}</button>`).join('')}</div>`;
+  const preview = o.text == null ? '<p class="hint">Loading…</p>'
+    : o.shown === 'text' ? `<pre class="md-text">${esc(o.text)}</pre>` : `<div class="md md-formatted">${markdown(o.text)}</div>`;
+  return `<div class="sheet md-sheet" role="dialog" aria-label="Export ${esc(p?.name || '')} as Markdown">
+    <div class="sheet-head">${ic('file-text')}<h2>Export ${esc(p?.name || '')} as Markdown</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <p style="margin:0;color:var(--text-2)">The board’s work items grouped by module, in board order. Pick what goes in the file.</p>
+      <div class="settings-group">
+        <div class="formline acc-form"><span>Each work item shows</span><div class="checks">${boxes(MD_DETAILS)}</div></div>
+        <div class="formline acc-form"><span>Also include</span><div class="checks">${boxes(MD_PARTS)}</div></div>
+        <div class="formline"><span class="k">Work items as</span>${seg('md-layout', [['sections', 'Sections'], ['checklist', 'Checklist']], c.checklist ? 'checklist' : 'sections')}</div>
+      </div>
+      <div class="md-preview-head"><span class="settings-title" style="margin:0">Preview</span><span class="grow"></span>${seg('md-shown', [['formatted', 'Formatted'], ['text', 'Text']], o.shown)}</div>
+      <div class="md-preview">${preview}</div>
+    </div>
+    <div class="sheet-foot"><button class="btn" data-act="md-copy" ${o.text == null ? 'disabled' : ''}>${ic('copy', 's13')}Copy</button><span class="grow"></span><button class="btn primary" data-act="md-save" ${o.text == null ? 'disabled' : ''}>${ic('download', 's13')}Download .md</button></div>
+  </div>`;
+}
+const markdownActions = {
+  'md-layout': (el) => { overlay.o.checklist = el.dataset.v === 'checklist'; refreshMarkdown(); },
+  'md-shown': (el) => { overlay.shown = el.dataset.v; renderOverlay(); },
+  'md-copy': async () => {
+    try { await navigator.clipboard.writeText(overlay.text); toast('Markdown copied'); } catch { toast('The browser didn’t allow copying. Download it instead.', true); }
+  },
+  'md-save': async () => {
+    const p = I.project.get(overlay.pid);
+    const name = `${(p?.name || 'Board').replace(/[\\/:*?"<>|]/g, '')}.md`;
+    const blob = new Blob([overlay.text], { type: 'text/markdown' });
+    const file = new File([blob], name, { type: 'text/markdown' });
+    if (phone() && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  },
+};
+
 /* ---------- Templates ---------- */
 
 const boardTemplates = () => (D.templates || []).filter((t) => t.kind === 'board');
@@ -1504,6 +1571,7 @@ function projectMenu(anchor, p = project()) {
     { label: 'Share read-only link…', icon: 'link', act: () => openShare(p) },
     { label: 'Save board as template…', icon: 'layout-template', act: () => saveBoardTemplate(p) },
     { label: 'Export project', icon: 'download', act: () => exportData(p) },
+    { label: 'Export as Markdown…', icon: 'file-text', act: () => openMarkdown(p) },
     { label: 'Archive project', icon: 'archive', act: () => archiveProject(p) },
     { label: 'Delete project…', icon: 'trash-2', danger: true, act: () => deleteProject(p) },
     '-',
@@ -1770,6 +1838,7 @@ const A = {
   logout: async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); },
   ...accessActions,
   ...shareActions,
+  ...markdownActions,
   ...templateActions,
   'ask-ok': () => askOK(),
   'unarchive-project': async (el) => { await api('set_project_archived', { id: el.dataset.id, archived: false }).catch(() => null); load(); },
@@ -1830,6 +1899,7 @@ document.addEventListener('change', (e) => {
     case 'draft-due': overlay.draft.due_date = el.value; break;
     case 'toggle': setSetting(el.dataset.k, el.checked); break;
     case 'share-done': overlay.draft.done = el.checked; break;
+    case 'md-option': overlay.o[el.dataset.k] = el.checked; refreshMarkdown(); break;
     case 'share-field': { const f = overlay.draft.fields; const i = f.indexOf(el.dataset.k); if (el.checked && i < 0) f.push(el.dataset.k); if (!el.checked && i >= 0) f.splice(i, 1); break; }
   }
 });

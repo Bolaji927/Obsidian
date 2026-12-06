@@ -579,6 +579,20 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     on!(on_export_project, |s, ui| {
         state::export_file(s, &ui, true);
     });
+    on!(on_open_markdown, |s, ui| {
+        if s.destination.is_some() {
+            ui.global::<App>().set_markdown_open(true);
+        }
+    });
+    on!(on_markdown_choice, |s, ui, key: SharedString, on: bool| {
+        s.set_markdown_choice(&key, on);
+    });
+    on!(on_save_markdown, |s, ui| {
+        s.save_markdown(&ui);
+    });
+    on!(on_markdown_copied, |s, ui| {
+        State::toast(&ui, "Markdown copied");
+    });
     on!(on_import_data, |s, ui, replace: bool| {
         state::import_file(s, &ui, replace);
     });

@@ -20,8 +20,8 @@ use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use openboard_core::{
-    CoreError, ImportMode, NewProject, PinKind, Priority, Project, ProjectStore, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, ThemeMode,
+    CoreError, ImportMode, MarkdownOptions, NewProject, PinKind, Priority, Project, ProjectStore, TaskItem, TaskKind,
+    TaskLabel, TaskStatus, ThemeMode,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -225,7 +225,7 @@ fn patch_task(task: &mut TaskItem, patch: &Map<String, Value>) -> Result<(), Fai
 
 pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Answer {
     let op = body.get("op").and_then(Value::as_str).unwrap_or_default().to_string();
-    let reads = matches!(op.as_str(), "archived_tasks" | "history" | "search" | "suggest_key" | "task");
+    let reads = matches!(op.as_str(), "archived_tasks" | "history" | "markdown" | "search" | "suggest_key" | "task");
     let shared = state.clone();
     let result = blocking(&state, move |store| run(store, &op, &body)).await;
     if result.is_ok() && !reads {
@@ -255,6 +255,16 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             json!(tasks)
         }
         "history" => json!(store.task_history(args::<Id>(body)?.id)?),
+        "markdown" => {
+            #[derive(Deserialize)]
+            struct A {
+                project_id: String,
+                #[serde(default)]
+                options: MarkdownOptions,
+            }
+            let a: A = args(body)?;
+            json!({ "markdown": store.export_project_markdown(a.project_id, a.options)? })
+        }
         "search" => {
             #[derive(Deserialize)]
             struct A {

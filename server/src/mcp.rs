@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use crate::AppState;
 
 /// The tools that only read; any other call may have changed something.
-const READS: &[&str] = &["list_projects", "list_tasks", "get_task", "search_tasks", "list_templates"];
+const READS: &[&str] =
+    &["list_projects", "list_tasks", "get_task", "search_tasks", "list_templates", "export_markdown"];
 
 fn writes(message: &Value) -> bool {
     message.get("method").and_then(Value::as_str) == Some("tools/call")

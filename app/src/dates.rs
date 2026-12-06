@@ -93,6 +93,11 @@ pub fn backup_stamp() -> String {
     Local::now().format("%Y-%m-%dT%H-%M-%S").to_string()
 }
 
+/// The local time zone's distance from UTC, for dates in exports.
+pub fn utc_offset_minutes() -> i32 {
+    Local::now().offset().local_minus_utc() / 60
+}
+
 pub fn now_seconds() -> i64 {
     Local::now().timestamp()
 }

@@ -149,6 +149,18 @@ listed in the web app under **Templates** (⌘K, or the Projects list) and in th
 `save_template`, `create_project_from_template` and `add_template_to_project`, and the command
 `openboard templates`, `save-template`, `new-project` and `use-template`.
 
+### Markdown export
+
+**Export Markdown** in a project's menu (Ctrl Alt M, or ⌘K in the web app) writes the board as a
+Markdown file: the project's name, then each module as a heading with its work items in board order,
+then the work items in no module. Tick what each work item shows (id, lane, priority, type, labels,
+due date, notes, created and completed days) and what else goes in (a summary line, the board's
+notes, module descriptions, done items, archived items), and choose **Sections** (a heading per work
+item, its details, then its notes) or **Checklist** (one `- [ ]` line each, ticked when done). The
+preview updates as you tick; **Save .md…** (desktop) or **Download .md** (web) writes the file, and
+**Copy** puts it on the clipboard. Your choices are kept for next time. Agents use `export_markdown`,
+and the command `openboard markdown WEB --details id,lane,notes --out board.md`.
+
 ### Read-only share links
 
 **Share read-only link…** in a project's menu (or ⌘K) makes a link to that one board for someone
@@ -196,7 +208,8 @@ Moving from the Mac? Export from the Mac app (File › Export), then
 - **Ctrl K** searches every project (titles, ids, notes, labels, modules) and runs commands.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: export everything (Ctrl Shift E) or one project (Ctrl Alt E) as JSON, import merged
-  or replacing (Ctrl Shift I), and a daily JSON backup (the last 14 are kept).
+  or replacing (Ctrl Shift I), and a daily JSON backup (the last 14 are kept). Export a board as
+  **Markdown** (Ctrl Alt M), grouped by module, with the details you tick.
 - **Settings** (Ctrl ,): light, dark, or system; accent color; card density and what cards show;
   page frame; glass or solid cards; **Sync** with your own OpenBoard server.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list, add,
@@ -271,6 +284,7 @@ The Mac app's ⌘ shortcuts use Ctrl here.
 | Hide or show the sidebar | Ctrl S or Ctrl \ |
 | Page frame on or off | Ctrl Alt F |
 | Export all / project | Ctrl Shift E / Ctrl Alt E |
+| Export project as Markdown | Ctrl Alt M |
 | Import | Ctrl Shift I |
 | Settings | Ctrl , |
 | Close panel, cancel | Esc |

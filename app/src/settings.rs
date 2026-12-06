@@ -34,6 +34,8 @@ pub struct Settings {
     pub server_url: String,
     /// Its access token. The settings file is readable by you only.
     pub server_token: String,
+    /// What the last Markdown export included, to start from next time.
+    pub markdown: openboard_core::MarkdownOptions,
 }
 
 impl Default for Settings {
@@ -60,6 +62,7 @@ impl Default for Settings {
             sidebar_visible: true,
             server_url: String::new(),
             server_token: String::new(),
+            markdown: openboard_core::MarkdownOptions::default(),
         }
     }
 }

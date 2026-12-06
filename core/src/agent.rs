@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
+use crate::markdown::MarkdownOptions;
 use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 use crate::templates::Template;
@@ -185,6 +186,26 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "export_markdown",
+        description: "A project's board as Markdown: its work items grouped by module, in board order, with the chosen details. Returns the text; nothing is changed.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "details": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Details to include: id, lane, priority, type, labels, due, notes, created, completed, summary, board_notes, descriptions, or all. Left out: all but created and completed."
+                    },
+                    "include_done": { "type": "boolean", "description": "Work items in Done lanes (default true)" },
+                    "archived": { "type": "boolean", "description": "Also archived work items, marked as archived" },
+                    "checklist": { "type": "boolean", "description": "One checklist line per work item instead of a section each" }
+                },
+                "required": ["project"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -211,6 +232,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "save_template" => save_template(store, &args),
         "create_project_from_template" => create_project_from_template(store, &args),
         "add_template_to_project" => add_template_to_project(store, &args),
+        "export_markdown" => export_markdown(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -654,6 +676,20 @@ fn add_template_to_project(store: &ProjectStore, args: &Args) -> Result<Value, C
     Ok(json!({ "project": project.key, "modules": modules.iter().map(|m| &m.name).collect::<Vec<_>>() }))
 }
 
+fn export_markdown(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let mut options = MarkdownOptions::default();
+    if let Some(details) = args.list("details") {
+        options = options.with_details(&details)?;
+    }
+    options.include_done = args.0.get("include_done").and_then(Value::as_bool).unwrap_or(true);
+    options.include_archived = args.flag("archived");
+    options.checklist = args.flag("checklist");
+    options.today = crate::markdown::today_utc();
+    let markdown = store.export_project_markdown(project.id, options)?;
+    Ok(json!({ "project": project.key, "markdown": markdown }))
+}
+
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.archive_task(task.id)?, true))
@@ -741,8 +777,11 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" => {
+                "all" | "top" | "yes" | "archived" | "checklist" => {
                     options.insert(key, json!(true));
+                }
+                "no_done" => {
+                    options.insert("include_done".into(), json!(false));
                 }
                 "no_due" => {
                     options.insert("due".into(), json!(""));
@@ -758,9 +797,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                         "label" => "labels".to_string(),
                         "add_label" => "add_labels".to_string(),
                         "remove_label" => "remove_labels".to_string(),
+                        "detail" => "details".to_string(),
                         _ => key,
                     };
-                    if key.ends_with("labels") {
+                    if key.ends_with("labels") || key == "details" {
                         let list = options.entry(key).or_insert_with(|| json!([]));
                         if let Some(items) = list.as_array_mut() {
                             items.extend(value.split(',').map(|part| json!(part.trim())));
@@ -854,6 +894,14 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("template".into(), json!(positional[0]));
             options.insert("project".into(), json!(positional[1]));
             "add_template_to_project"
+        }
+        "markdown" => {
+            need(
+                1,
+                "markdown <PROJECT> [--details id,lane,notes,…] [--no-done] [--archived] [--checklist] [--out FILE]",
+            )?;
+            options.insert("project".into(), json!(positional[0]));
+            "export_markdown"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -1109,6 +1157,42 @@ mod tests {
     }
 
     #[test]
+    fn agents_export_a_board_as_markdown() {
+        let store = store();
+        run(
+            &store,
+            "create_task",
+            json!({ "project": "WEB", "title": "Ship it", "module": "Launch", "notes": "Soon" }),
+        )
+        .unwrap();
+        let all = run(&store, "export_markdown", json!({ "project": "web" })).unwrap();
+        assert_eq!(all["project"], "WEB");
+        let text = all["markdown"].as_str().unwrap();
+        assert!(text.contains("## Launch") && text.contains("Ship it") && text.contains("Soon"), "{text}");
+        let lean = run(
+            &store,
+            "export_markdown",
+            json!({ "project": "WEB", "details": ["id"], "checklist": true, "include_done": false }),
+        )
+        .unwrap();
+        let text = lean["markdown"].as_str().unwrap();
+        assert!(text.contains("- [ ] **WEB-") && !text.contains("Soon"), "{text}");
+        let bad = run(&store, "export_markdown", json!({ "project": "WEB", "details": "id,colour" })).unwrap_err();
+        assert!(bad.to_string().contains("No detail 'colour'"), "{bad}");
+        assert_eq!(
+            parse_command(&argv("markdown|WEB|--details|id,notes|--detail|due|--no-done|--checklist|--out|b.md"))
+                .unwrap(),
+            Command::Tool(
+                "export_markdown",
+                json!({
+                    "project": "WEB", "details": ["id", "notes", "due"], "include_done": false,
+                    "checklist": true, "out": "b.md"
+                })
+            )
+        );
+    }
+
+    #[test]
     fn command_lines_become_tool_calls() {
         assert_eq!(parse_command(&[]).unwrap(), Command::Help);
         assert_eq!(
@@ -1182,6 +1266,7 @@ mod tests {
                 "save_template",
                 "create_project_from_template",
                 "add_template_to_project",
+                "export_markdown",
                 "archive_task",
                 "restore_task"
             ]

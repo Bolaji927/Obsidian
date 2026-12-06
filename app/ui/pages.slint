@@ -246,7 +246,7 @@ component FilterMenu inherits PopupWindow {
 
 component ProjectMenu inherits PopupWindow {
     callback edit-theme();
-    width: 220px;
+    width: 250px;
     PopupSurface {
         VerticalLayout {
             padding: 5px;
@@ -271,6 +271,14 @@ component ProjectMenu inherits PopupWindow {
                 icon: Icons.download;
                 shortcut: "Ctrl Alt E";
                 clicked => { Api.export-project(); }
+            }
+
+            MenuRow {
+                text: "Export Markdown";
+                has-icon: true;
+                icon: Icons.file-text;
+                shortcut: "Ctrl Alt M";
+                clicked => { Api.open-markdown(); }
             }
 
             MenuSeparator { }

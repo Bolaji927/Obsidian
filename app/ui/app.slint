@@ -13,7 +13,7 @@ import { Sidebar } from "sidebar.slint";
 import { Drag, CardBody } from "board.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
-import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, ConfirmDialog, Toast } from "sheets.slint";
+import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, Toast } from "sheets.slint";
 
 export { App, Api, Theme, Drag, Icons }
 
@@ -71,7 +71,7 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
     // focus comes back here so shortcuts keep working.
-    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.confirm-text != "";
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.confirm-text != "";
     changed overlay => {
         if !overlay {
             keys.focus();
@@ -150,6 +150,10 @@ export component MainWindow inherits Window {
                 }
                 if event.text == "e" || event.text == "E" {
                     Api.export-project();
+                    return accept;
+                }
+                if event.text == "m" || event.text == "M" {
+                    Api.open-markdown();
                     return accept;
                 }
                 if event.text == "f" || event.text == "F" {
@@ -326,6 +330,7 @@ export component MainWindow inherits Window {
     if App.new-project-open: NewProjectSheet { }
     if App.theme-open: ThemeEditor { }
     if App.settings-open: SettingsSheet { }
+    if App.markdown-open: MarkdownSheet { }
     if App.confirm-text != "": ConfirmDialog { }
     if App.toast != "": Toast {
         x: (parent.width - self.width) / 2;

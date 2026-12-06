@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openboard_core::{
-    CoreError, ImportMode, ImportSummary, Lane, Module, NewProject, Pin, PinKind, Project, ProjectStore, SearchResults,
-    TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
+    CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, Module, NewProject, Pin, PinKind, Project,
+    ProjectStore, SearchResults, TaskChange, TaskItem, TaskLabel, TaskStatus, Template,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,13 @@ impl Store {
     pub fn suggest_project_key(&self, name: String) -> Result<String, CoreError> {
         either!(self, s => s.suggest_project_key(name), r => r.ask("suggest_key", json!({ "name": name })))
     }
+    pub fn export_project_markdown(&self, project_id: String, options: MarkdownOptions) -> Result<String, CoreError> {
+        either!(self, s => s.export_project_markdown(project_id, options), r => {
+            let answer = r.call("markdown", json!({ "project_id": project_id, "options": options }))?;
+            Ok(answer["markdown"].as_str().unwrap_or_default().to_string())
+        })
+    }
+
     pub fn export_json(&self) -> Result<String, CoreError> {
         either!(self, s => s.export_json(), r => r.get_text("/api/export"))
     }
@@ -705,6 +712,10 @@ mod tests {
             store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         fields.sort();
         assert_eq!(fields, ["created", "notes"], "only the notes were sent");
+        // The board as Markdown, made by the server.
+        let options = MarkdownOptions { checklist: true, ..MarkdownOptions::default() };
+        let markdown = store.export_project_markdown(project.id.clone(), options).unwrap();
+        assert!(markdown.contains("- [ ] **") && markdown.contains("From the desktop"), "{markdown}");
         // Templates, saved and used through the server.
         let template = store.save_board_template(project.id.clone(), "Desktop template".into()).unwrap();
         assert!(store.templates().unwrap().iter().any(|t| t.id == template.id), "reads see the new template");

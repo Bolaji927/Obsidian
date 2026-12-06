@@ -1,7 +1,7 @@
 import { ScrollView, Switch, Slider, TextEdit } from "std-widgets.slint";
 import { Theme, Colors, Tokens } from "theme.slint";
 import { Icons } from "icons.slint";
-import { App, Api, SearchHit } from "data.slint";
+import { App, Api, SearchHit, MarkdownChoice } from "data.slint";
 import { Icon, ProjectGlyph, Button, IconButton, KindIcon, PriorityIcon, StatusIcon, Segmented, InlineField, PopupSurface, MenuRow, EmptyText } from "components.slint";
 
 // A dimmed backdrop; a click on it closes the sheet.
@@ -1040,5 +1040,166 @@ export component Toast inherits Rectangle {
         overflow: elide;
         width: parent.width - 32px;
         horizontal-alignment: center;
+    }
+}
+
+// A check box with its label.
+component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 24px;
+    accessible-role: checkbox;
+    accessible-checked: checked;
+    accessible-label: text;
+    accessible-action-default => { root.toggled(!checked); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+
+    HorizontalLayout {
+        spacing: 7px;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.checked ? Theme.accent : touch.has-hover ? Theme.hover : Theme.control;
+            border-width: root.checked ? 0 : 1px;
+            border-color: Theme.control-border;
+            if root.checked: Icon {
+                source: Icons.check;
+                size: 12px;
+                tint: white;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Rows of check boxes, as wide as the sheet.
+component CheckRows inherits VerticalLayout {
+    in property <[[MarkdownChoice]]> rows;
+    spacing: 4px;
+    for row in rows: HorizontalLayout {
+        spacing: 18px;
+        alignment: start;
+        for c in row: Check {
+            text: c.label;
+            checked: c.on;
+            toggled(on) => { Api.markdown-choice(c.key, on); }
+        }
+    }
+}
+
+// Export the open board as Markdown: pick what goes in, see the file, save or copy it.
+export component MarkdownSheet inherits Rectangle {
+    Scrim {
+        dismissed => { App.markdown-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: 40px;
+        width: min(660px, parent.width - 60px);
+        height: min(720px, parent.height - 60px);
+        title: "Export " + App.markdown-project + " as Markdown";
+        close => { App.markdown-open = false; }
+
+        Text {
+            text: "The board's work items grouped by module, in board order. Pick what goes in the file.";
+            color: Theme.text-2;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+
+        FieldLabel {
+            text: "Each work item shows";
+        }
+
+        CheckRows {
+            rows: App.markdown-detail-rows;
+        }
+
+        FieldLabel {
+            text: "Also include";
+        }
+
+        CheckRows {
+            rows: App.markdown-part-rows;
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            FieldLabel {
+                text: "Work items as";
+                vertical-alignment: center;
+            }
+
+            Segmented {
+                options: ["Sections", "Checklist"];
+                selected: App.markdown-checklist ? 1 : 0;
+                width: 200px;
+                changed-to(i) => { Api.markdown-choice("checklist", i == 1); }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+
+        FieldLabel {
+            text: "Preview";
+        }
+
+        preview := TextEdit {
+            vertical-stretch: 1;
+            min-height: 160px;
+            read-only: true;
+            font-size: 12px;
+            text: App.markdown-preview;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Copy";
+                has-icon: true;
+                icon: Icons.copy;
+                clicked => {
+                    preview.select-all();
+                    preview.copy();
+                    preview.clear-selection();
+                    Api.markdown-copied();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Button {
+                text: "Cancel";
+                clicked => { App.markdown-open = false; }
+            }
+
+            Button {
+                text: "Save .md…";
+                prominent: true;
+                has-icon: true;
+                icon: Icons.download;
+                clicked => { Api.save-markdown(); }
+            }
+        }
     }
 }
