@@ -20,6 +20,7 @@ use crate::error::CoreError;
 use crate::markdown::{day, days_from_civil};
 use crate::model::{Priority, TaskItem, TaskStatus};
 use crate::store::ProjectStore;
+use crate::time::{TimeEntry, format_minutes};
 
 /// One work item planned for one day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -109,6 +110,9 @@ pub struct WeeklyReview {
     pub planned_days: u32,
     pub planned_items: u32,
     pub planned_done: u32,
+    /// Minutes of time logged during the week.
+    #[serde(default)]
+    pub time_minutes: i64,
     /// The review as Markdown, for the app, an agent, or a file.
     pub markdown: String,
     /// One line for a notification.
@@ -442,6 +446,9 @@ fn short_day(day_text: &str) -> String {
 
 /// Sums up the week (Monday to Sunday) that holds `today`. `utc_offset_minutes` places finish and
 /// creation times in the reader's days.
+///
+/// `time` is the time logged, and `names` gives project and module names by id for its section.
+#[allow(clippy::too_many_arguments)]
 pub fn weekly_review(
     today: &str,
     utc_offset_minutes: i32,
@@ -449,6 +456,8 @@ pub fn weekly_review(
     tasks: &[TaskItem],
     keys: &HashMap<String, String>,
     lane_names: &HashMap<String, String>,
+    time: &[TimeEntry],
+    names: &HashMap<String, String>,
 ) -> WeeklyReview {
     let Some(now) = days_from_civil(today) else { return WeeklyReview::default() };
     let start = now - i64::from(weekday(today).unwrap_or(1)) + 1;
@@ -485,6 +494,12 @@ pub fn weekly_review(
 
     let week_start = day(start * 86_400_000, 0);
     let week_end = day(end * 86_400_000, 0);
+    let now_millis = db::now_millis();
+    let known: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    let week_time: Vec<&TimeEntry> =
+        time.iter().filter(|e| known.contains(e.task_id.as_str()) && in_week(day_of(e.started_at))).collect();
+    let time_minutes: i64 = week_time.iter().map(|e| e.minutes(now_millis)).sum();
+    let time_section = time_markdown(&week_time, tasks, names, now_millis);
     let mut review = WeeklyReview {
         week_start,
         week_end,
@@ -498,16 +513,64 @@ pub fn weekly_review(
         planned_days,
         planned_items,
         planned_done,
+        time_minutes,
         markdown: String::new(),
         summary: String::new(),
     };
     review.summary = summary_line(&review);
     review.markdown = review_markdown(&review, keys, lane_names);
+    review.markdown.push_str(&time_section);
     review
+}
+
+/// A project's name, minutes, and minutes per module.
+type ProjectTime = (String, i64, Vec<(String, i64)>);
+
+/// `## Time spent` with a line per project, split by module.
+fn time_markdown(entries: &[&TimeEntry], tasks: &[TaskItem], names: &HashMap<String, String>, now: i64) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let by_id: HashMap<&str, &TaskItem> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+    // Project → (total, module name → minutes), in the order first seen.
+    let mut projects: Vec<ProjectTime> = vec![];
+    let mut total = 0;
+    for entry in entries {
+        let Some(task) = by_id.get(entry.task_id.as_str()) else { continue };
+        let minutes = entry.minutes(now);
+        total += minutes;
+        let project = names.get(&task.project_id).cloned().unwrap_or_else(|| "Other".into());
+        let module =
+            task.module_id.as_ref().and_then(|id| names.get(id)).cloned().unwrap_or_else(|| "No module".into());
+        let at = match projects.iter().position(|(name, _, _)| *name == project) {
+            Some(at) => at,
+            None => {
+                projects.push((project, 0, vec![]));
+                projects.len() - 1
+            }
+        };
+        let row = &mut projects[at];
+        row.1 += minutes;
+        match row.2.iter_mut().find(|(name, _)| *name == module) {
+            Some(part) => part.1 += minutes,
+            None => row.2.push((module, minutes)),
+        }
+    }
+    let mut out = format!("\n## Time spent ({})\n\n", format_minutes(total));
+    projects.sort_by_key(|(_, minutes, _)| std::cmp::Reverse(*minutes));
+    for (project, minutes, mut modules) in projects {
+        modules.sort_by_key(|(_, minutes)| std::cmp::Reverse(*minutes));
+        let parts: Vec<String> = modules.iter().map(|(name, m)| format!("{name} {}", format_minutes(*m))).collect();
+        out.push_str(&format!("- {project} · {} ({})\n", format_minutes(minutes), parts.join(", ")));
+    }
+    out
 }
 
 fn summary_line(r: &WeeklyReview) -> String {
     let mut parts = vec![format!("{} done", r.done.len())];
+    if r.time_minutes > 0 {
+        parts.push(format!("{} logged", format_minutes(r.time_minutes)));
+    }
     if !r.slipped.is_empty() {
         parts.push(format!("{} slipped", r.slipped.len()));
     }
@@ -737,6 +800,12 @@ impl ProjectStore {
         check_day(&day)?;
         let since = add_days(&day, -LOOK_BACK_DAYS).unwrap_or_default();
         let entries = entries_since(&self.connection(), &since)?;
+        let connection = self.connection();
+        let mut names: HashMap<String, String> =
+            db::projects(&connection, true)?.into_iter().map(|p| (p.id, p.name)).collect();
+        names.extend(db::modules(&connection, None)?.into_iter().map(|m| (m.id, m.name)));
+        let time = crate::time::all(&connection)?;
+        drop(connection);
         Ok(weekly_review(
             &day,
             utc_offset_minutes,
@@ -744,6 +813,8 @@ impl ProjectStore {
             &self.live_tasks()?,
             &self.project_keys()?,
             &self.lane_names()?,
+            &time,
+            &names,
         ))
     }
 
@@ -958,8 +1029,8 @@ mod tests {
         make("Decide", Some("TBD".into()));
         let working = make("Working", None);
         store.move_task(working.id.clone(), doing, 0).unwrap();
-        store.plan_task(monday.clone(), done.id).unwrap();
-        store.plan_task(monday.clone(), working.id).unwrap();
+        store.plan_task(monday.clone(), done.id.clone()).unwrap();
+        store.plan_task(monday.clone(), working.id.clone()).unwrap();
 
         let review = store.weekly_review(today.clone(), 0).unwrap();
         assert_eq!(review.week_start, monday);
@@ -975,8 +1046,32 @@ mod tests {
         assert!(review.markdown.contains("## Done (1)\n\n- SITE-1 Shipped"));
         assert!(review.markdown.contains("Planned 2 work items on 1 day: 1 of 2 done."));
         assert!(review.markdown.contains("- SITE-6 Working · In Progress"));
-        let reminder = store.reminder(ReminderKind::WeeklyReview, today, 0).unwrap().unwrap();
+        let reminder = store.reminder(ReminderKind::WeeklyReview, today.clone(), 0).unwrap().unwrap();
         assert_eq!(reminder.body, review.summary);
+        assert!(!review.markdown.contains("Time spent"));
+
+        // Time logged this week shows by project and module.
+        let design = store.create_module(project.id.clone(), "Design".into(), "".into()).unwrap();
+        let working =
+            store.update_task(TaskItem { module_id: Some(design.id), ..store.task(working.id).unwrap() }).unwrap();
+        let start = days_from_civil(&monday).unwrap() * 86_400_000 + 9 * 3_600_000;
+        let entry = |task: &str, hours: i64| crate::time::TimeEntry {
+            id: String::new(),
+            task_id: task.into(),
+            started_at: start,
+            ended_at: Some(start + hours * 3_600_000),
+            note: String::new(),
+        };
+        store.save_time_entry(entry(&working.id, 2)).unwrap();
+        store.save_time_entry(entry(&done.id, 1)).unwrap();
+        let review = store.weekly_review(today, 0).unwrap();
+        assert_eq!(review.time_minutes, 180);
+        assert!(review.summary.starts_with("1 done · 3h logged · "), "{}", review.summary);
+        assert!(
+            review.markdown.contains("## Time spent (3h)\n\n- Site · 3h (Design 2h, No module 1h)"),
+            "{}",
+            review.markdown
+        );
     }
 
     #[test]

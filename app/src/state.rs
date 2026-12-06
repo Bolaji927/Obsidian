@@ -71,6 +71,8 @@ pub struct State {
     pub today: crate::today::Today,
     /// Offline changes that clash with the server's, waiting for the person to pick.
     pub clashes: Vec<crate::offline::Clash>,
+    /// The calendar, the timer, and the Time page.
+    pub planner: crate::planner::Planner,
     // The open project's data, as last loaded.
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
@@ -227,6 +229,7 @@ impl State {
             history: Default::default(),
             today: Default::default(),
             clashes: Vec::new(),
+            planner: Default::default(),
             lanes: Vec::new(),
             labels: Vec::new(),
             modules: Vec::new(),
@@ -319,7 +322,10 @@ impl State {
             })
             .collect();
         let (project_icon, project_emoji) = project.map(project_glyph).unwrap_or_default();
+        let (time, timing) = self.card_time(&task.id, task.estimate_minutes);
         CardItem {
+            time: time.into(),
+            timing,
             id: task.id.as_str().into(),
             r#ref: format!("{key}-{}", task.number).into(),
             title: task.title.as_str().into(),
@@ -360,6 +366,7 @@ impl State {
             self.space = self.destination.clone().or_else(|| self.projects.first().map(|p| p.id.clone()));
         }
         self.load_project();
+        self.load_time();
 
         let app = ui.global::<App>();
         let all_tasks: Vec<(Project, Vec<TaskItem>)> = self
@@ -400,6 +407,9 @@ impl State {
         }
         self.fill_panel(ui);
         self.fill_today(ui);
+        self.fill_calendar(ui);
+        self.fill_time_page(ui);
+        self.fill_timer(ui);
         self.apply_theme(ui);
         self.data_version = self.store.seen_version();
     }
@@ -977,6 +987,7 @@ impl State {
         let due = task.due_date.as_deref().and_then(dates::parse);
         use chrono::Datelike;
         let updated = history.first().map(|c| c.at).filter(|at| *at > task.created_at + 1000);
+        let (estimate, time_total, time_fraction, timing) = self.fill_task_time(ui, &task);
         let pinned = self
             .store
             .pins(task.project_id.clone())
@@ -1015,6 +1026,10 @@ impl State {
             project_color: project.as_ref().map(|p| token_color(&p.color)).unwrap_or_default(),
             pinned,
             archived: task.archived_at.is_some(),
+            estimate: estimate.into(),
+            time_total: time_total.into(),
+            time_fraction,
+            timing,
         });
         // The labels menu shows which labels the task has.
         app.set_labels(model(self.labels.iter().map(|l| self.label_item(l, &self.tasks, Some(&task))).collect()));
@@ -1298,6 +1313,7 @@ impl State {
 
     pub fn go_home(&mut self) {
         self.today.open = false;
+        self.planner.open = false;
         self.destination = None;
         self.selected_task = None;
         self.clear_filters();
@@ -1308,6 +1324,7 @@ impl State {
             return;
         };
         self.today.open = false;
+        self.planner.open = false;
         if self.destination.as_ref() != Some(&id) {
             self.destination = Some(id.clone());
             self.space = Some(id.clone());
@@ -1771,6 +1788,10 @@ impl State {
         let Some(task) = self.find_task(id) else {
             return;
         };
+        // From the all-projects calendar, the project's own calendar, so the panel has its lanes.
+        let from_calendar = self.destination.is_none() && self.planner.open;
+        self.planner.open = false;
+        self.today.open = false;
         if self.destination.as_ref() != Some(&task.project_id) {
             self.destination = Some(task.project_id.clone());
             self.space = Some(task.project_id.clone());
@@ -1778,7 +1799,9 @@ impl State {
         }
         if task.archived_at.is_some() {
             self.page = 4;
-        } else if self.page != 1 && self.page != 0 {
+        } else if from_calendar {
+            self.page = 5;
+        } else if ![0, 1, 5, 6].contains(&self.page) {
             self.page = 1;
         }
         self.selected_task = Some(task.id);

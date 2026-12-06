@@ -1,0 +1,643 @@
+// The calendar (a month of due dates, with the TBD and undated work items beside it) and the Time
+// page (a project's time, grouped by work item or module, saved as a timesheet).
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { App, Api, CardItem, CalendarDayItem, TimeRow } from "data.slint";
+import { Drag } from "board.slint";
+import { Icon, ProjectGlyph, Button, IconButton, Segmented, EmptyText, InlineField, KindIcon } from "components.slint";
+
+// A work item on the calendar: click to open, drag to another day or to a side list.
+component CalendarCard inherits Rectangle {
+    in property <CardItem> card;
+    in property <string> from-day;
+    in property <bool> show-project: false;
+    property <bool> done: card.status == 3;
+    property <bool> moved-away: false;
+    height: 22px;
+    border-radius: 6px;
+    background: App.selected-task == card.id ? Theme.accent.with-alpha(0.18) : touch.has-hover ? Theme.hover : (Theme.dark ? #FFFFFF0F : #FFFFFFCC);
+    border-width: 1px;
+    border-color: App.selected-task == card.id ? Theme.accent : Theme.card-border;
+    opacity: Drag.active && Drag.task-id == card.id ? 0.35 : 1;
+    accessible-role: list-item;
+    accessible-label: card.ref + " " + card.title;
+    accessible-action-default => { Api.open-task("", card.id); }
+
+    // Priority: a colored edge for high and urgent.
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height;
+        border-top-left-radius: 6px;
+        border-bottom-left-radius: 6px;
+        background: card.priority == 4 ? Theme.red : card.priority == 3 ? Theme.orange : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 5px;
+        spacing: 5px;
+        if show-project: ProjectGlyph {
+            icon: card.project-icon;
+            emoji: card.project-emoji;
+            tint: card.project-color;
+            size: 11px;
+            y: (parent.height - self.height) / 2;
+        }
+        if !show-project: KindIcon {
+            kind: card.kind;
+            size: 12px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: card.title;
+            color: done ? Theme.text-3 : Theme.text;
+            font-size: 11.5px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if done: Icon {
+            source: Icons.check;
+            size: 11px;
+            tint: Theme.green;
+            y: (parent.height - self.height) / 2;
+        }
+        if card.timing: Icon {
+            source: Icons.timer;
+            size: 11px;
+            tint: Theme.accent;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: Drag.active ? MouseCursor.grabbing : MouseCursor.pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.moved-away = false;
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && Drag.active && Drag.task-id == card.id {
+                if Drag.day != "" && Drag.day != from-day {
+                    Api.calendar-drop(card.id, Drag.day);
+                }
+                Drag.active = false;
+                Drag.day = "";
+            }
+        }
+        moved => {
+            if self.pressed && !Drag.active && !root.moved-away {
+                if abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px {
+                    root.moved-away = true;
+                    Drag.card = card;
+                    Drag.task-id = card.id;
+                    Drag.day = from-day;
+                    Drag.grab-x = min(self.pressed-x, 80px);
+                    Drag.grab-y = self.pressed-y;
+                    Drag.card-width = 190px;
+                    Drag.card-height = 60px;
+                    Drag.x = root.absolute-position.x + self.mouse-x;
+                    Drag.y = root.absolute-position.y + self.mouse-y;
+                    Drag.active = true;
+                }
+            } else if Drag.active && Drag.task-id == card.id {
+                Drag.x = root.absolute-position.x + self.mouse-x;
+                Drag.y = root.absolute-position.y + self.mouse-y;
+            }
+        }
+        clicked => {
+            if !root.moved-away {
+                Api.open-task("", card.id);
+            }
+        }
+    }
+}
+
+// A place a dragged card can land: a day, or a side list.
+component DropTarget inherits Rectangle {
+    in property <string> target;
+    property <bool> over: Drag.active && Drag.x >= self.absolute-position.x && Drag.x < self.absolute-position.x + self.width && Drag.y >= self.absolute-position.y && Drag.y < self.absolute-position.y + self.height;
+    out property <bool> highlighted: Drag.active && Drag.day == target;
+    changed over => {
+        if over {
+            Drag.day = target;
+        }
+    }
+}
+
+component DayCell inherits DropTarget {
+    in property <CalendarDayItem> day;
+    in property <bool> show-project;
+    target: day.day;
+    background: self.highlighted ? Theme.accent.with-alpha(0.12) : day.today ? Theme.accent.with-alpha(0.05) : transparent;
+    border-width: 0.5px;
+    border-color: Theme.separator;
+    clip: true;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 3px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            height: 22px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: day.today ? Theme.accent : transparent;
+                Text {
+                    text: day.date;
+                    color: day.today ? white : day.in-month ? Theme.text : Theme.text-3;
+                    font-size: 12px;
+                    font-weight: day.today ? 700 : 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        for card in day.cards: CalendarCard {
+            card: card;
+            from-day: day.day;
+            show-project: show-project;
+        }
+        if day.more > 0: Text {
+            text: "+" + day.more + " more";
+            color: Theme.accent;
+            font-size: 11px;
+            font-weight: 600;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Api.calendar-show-day(day.day); }
+            }
+        }
+    }
+}
+
+component SideList inherits DropTarget {
+    in property <string> title;
+    in property <string> hint;
+    in property <[CardItem]> cards;
+    in property <bool> show-project;
+    border-radius: 10px;
+    background: self.highlighted ? Theme.accent.with-alpha(0.12) : Theme.dark ? #FFFFFF08 : #FFFFFF99;
+    border-width: self.highlighted ? 1.5px : 1px;
+    border-color: self.highlighted ? Theme.accent : Theme.card-border;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 5px;
+        HorizontalLayout {
+            Text {
+                text: title;
+                color: Theme.text;
+                font-size: 12.5px;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: cards.length;
+                color: Theme.text-3;
+                font-size: 12px;
+            }
+        }
+
+        for card in cards: CalendarCard {
+            card: card;
+            from-day: root.target;
+            show-project: show-project;
+        }
+        if cards.length == 0: EmptyText {
+            text: hint;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component CalendarPage inherits Rectangle {
+    in property <bool> all: false;
+    VerticalLayout {
+        padding: 20px;
+        padding-top: all ? 28px : 8px;
+        padding-left: all ? 36px : 24px;
+        padding-right: 24px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                if all: Text {
+                    text: "Calendar";
+                    color: Theme.text;
+                    font-size: Theme.font-large;
+                    font-weight: 700;
+                }
+                Text {
+                    text: App.calendar-title;
+                    color: all ? Theme.text-2 : Theme.text;
+                    font-size: all ? 13px : 17px;
+                    font-weight: all ? 400 : 700;
+                }
+            }
+
+            Button {
+                text: "Done items";
+                has-icon: true;
+                icon: Icons.circle-check-big;
+                active: App.calendar-show-done;
+                y: (parent.height - self.height) / 2;
+                clicked => { Api.calendar-toggle-done(); }
+            }
+
+            IconButton {
+                icon: Icons.chevron-left;
+                tooltip: "Previous month";
+                y: (parent.height - self.height) / 2;
+                clicked => { Api.calendar-shift(-1); }
+            }
+
+            Button {
+                text: "Today";
+                enabled: !App.calendar-is-current;
+                y: (parent.height - self.height) / 2;
+                clicked => { Api.calendar-shift(0); }
+            }
+
+            IconButton {
+                icon: Icons.chevron-right;
+                tooltip: "Next month";
+                y: (parent.height - self.height) / 2;
+                clicked => { Api.calendar-shift(1); }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 14px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                background: Theme.dark ? #FFFFFF05 : #FFFFFF80;
+                clip: true;
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 28px;
+                        for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: Text {
+                            text: name;
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            preferred-width: 0;
+                            color: Theme.text-2;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for week in App.calendar-weeks: HorizontalLayout {
+                        vertical-stretch: 1;
+                        min-height: 84px;
+                        for day in week: DayCell {
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            preferred-width: 0;
+                            day: day;
+                            show-project: root.all;
+                        }
+                    }
+                }
+            }
+
+            ScrollView {
+                width: 230px;
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    SideList {
+                        title: "TBD";
+                        hint: "Work items with a due date still to be decided. Drop one here to make it TBD.";
+                        target: "TBD";
+                        cards: App.calendar-tbd;
+                        show-project: root.all;
+                    }
+
+                    SideList {
+                        title: "No due date";
+                        hint: "Open work items with no date. Drag one onto a day to give it that date.";
+                        target: "none";
+                        cards: App.calendar-undated;
+                        show-project: root.all;
+                    }
+                }
+            }
+        }
+    }
+
+    // Every work item of one day, from "+3 more".
+    if App.calendar-day-open: Rectangle {
+        background: #00000026;
+        TouchArea {
+            clicked => { Api.calendar-show-day(""); }
+        }
+
+        Rectangle {
+            width: 340px;
+            height: min(day-list.preferred-height + 24px, root.height - 80px);
+            border-radius: 14px;
+            background: Theme.popup;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000040;
+            TouchArea { }
+            ScrollView {
+                day-list := VerticalLayout {
+                    padding: 12px;
+                    spacing: 5px;
+                    HorizontalLayout {
+                        Text {
+                            text: App.calendar-day.day;
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        IconButton {
+                            icon: Icons.x;
+                            tooltip: "Close";
+                            clicked => { Api.calendar-show-day(""); }
+                        }
+                    }
+
+                    for card in App.calendar-day.cards: CalendarCard {
+                        height: 26px;
+                        card: card;
+                        from-day: App.calendar-day.day;
+                        show-project: root.all;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One row of the Time page or the task panel: a group heading, or an entry with its times.
+export component TimeEntryRow inherits Rectangle {
+    in property <TimeRow> entry;
+    in property <bool> show-title: true;
+    height: entry.kind == 1 ? 34px : 28px;
+    border-radius: 6px;
+    background: entry.kind == 0 && touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea {
+        enabled: entry.task-id != "";
+        clicked => { Api.open-task("", entry.task-id); }
+    }
+
+    if entry.kind == 1: HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        padding-top: 8px;
+        spacing: 8px;
+        Text {
+            text: entry.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: entry.length;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    if entry.kind == 0: HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 2px;
+        spacing: 10px;
+        Text {
+            text: entry.day;
+            color: Theme.text-2;
+            font-size: 12px;
+            width: 84px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: entry.start + " – " + (entry.running ? "now" : entry.end);
+            color: entry.running ? Theme.accent : Theme.text;
+            font-size: 12px;
+            width: 96px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: entry.length;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 600;
+            width: 56px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        if show-title && entry.title != "": Text {
+            text: entry.title;
+            color: Theme.text-2;
+            font-size: 12px;
+            overflow: elide;
+            max-width: 260px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: entry.note;
+            color: Theme.text-2;
+            font-size: 12px;
+            font-italic: true;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        IconButton {
+            icon: Icons.x;
+            size: 22px;
+            icon-size: 11px;
+            tooltip: "Delete this entry";
+            y: (parent.height - self.height) / 2;
+            clicked => { Api.delete-time-entry(entry.id); }
+        }
+    }
+}
+
+export component TimePage inherits Rectangle {
+    ScrollView {
+        VerticalLayout {
+            padding: 24px;
+            padding-top: 8px;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: "Timesheet";
+                        color: Theme.text;
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: App.time-range-label + " · " + App.time-total;
+                        color: Theme.text-2;
+                        font-size: 12.5px;
+                    }
+                }
+
+                // Holds the timesheet as Markdown for the clipboard.
+                copier := TextInput {
+                    width: 0;
+                    height: 0;
+                    opacity: 0;
+                    read-only: true;
+                    text: App.time-text;
+                }
+
+                Button {
+                    text: "Copy";
+                    has-icon: true;
+                    icon: Icons.copy;
+                    y: (parent.height - self.height) / 2;
+                    clicked => {
+                        copier.select-all();
+                        copier.copy();
+                        copier.clear-selection();
+                        Api.time-copy();
+                    }
+                }
+
+                Button {
+                    text: "Save Markdown";
+                    has-icon: true;
+                    icon: Icons.file-text;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.time-save("markdown"); }
+                }
+
+                Button {
+                    text: "Save CSV";
+                    has-icon: true;
+                    icon: Icons.download;
+                    prominent: true;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.time-save("csv"); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Segmented {
+                    options: ["This week", "Last week", "This month", "Last month", "All", "Custom"];
+                    selected: App.time-range;
+                    width: 520px;
+                    changed-to(i) => { Api.time-set-range(i); }
+                }
+
+                Segmented {
+                    options: ["By work item", "By module"];
+                    selected: App.time-group;
+                    width: 220px;
+                    changed-to(i) => { Api.time-set-group(i); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if App.time-range == 5: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: "From";
+                    color: Theme.text-2;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                }
+
+                from := InlineField {
+                    width: 120px;
+                    text: App.time-from;
+                    placeholder: "YYYY-MM-DD";
+                    accepted => { Api.time-set-custom(from.text, to.text); }
+                }
+
+                Text {
+                    text: "to";
+                    color: Theme.text-2;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                }
+
+                to := InlineField {
+                    width: 120px;
+                    text: App.time-to;
+                    placeholder: "YYYY-MM-DD";
+                    accepted => { Api.time-set-custom(from.text, to.text); }
+                }
+
+                Button {
+                    text: "Show";
+                    clicked => { Api.time-set-custom(from.text, to.text); }
+                }
+            }
+
+            Rectangle {
+                border-radius: 12px;
+                background: Theme.dark ? #FFFFFF0A : #FFFFFFB3;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                VerticalLayout {
+                    padding: 12px;
+                    padding-top: 4px;
+                    spacing: 1px;
+                    for row in App.time-rows: TimeEntryRow {
+                        entry: row;
+                        show-title: App.time-group == 1;
+                    }
+                    if App.time-rows.length == 0: VerticalLayout {
+                        padding: 30px;
+                        spacing: 6px;
+                        Text {
+                            text: "No Time Logged";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Start a timer or log time from a work item's panel. It shows here by day, ready to save as a timesheet.";
+                            color: Theme.text-2;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

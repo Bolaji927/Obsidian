@@ -224,6 +224,9 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// How long the work item should take, in minutes.
+    #[serde(default)]
+    pub estimate_minutes: Option<i64>,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the

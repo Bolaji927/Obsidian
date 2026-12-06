@@ -8,18 +8,21 @@
 //! meantime, it's a clash, and the person picks which version stays (`Clash`). A new work item made
 //! offline has a temporary id until the server gives it a real one.
 //!
+//! Time entries (a timer started or stopped, time logged, edited, or deleted) wait too; each keeps
+//! the id it was made with, so sending one twice changes nothing, and they never clash.
+//!
 //! Other changes (projects, lanes, labels, modules, templates) still need the server.
 
 use std::collections::HashMap;
 
-use openboard_core::{TaskItem, TaskStatus, TodayEntry};
+use openboard_core::{TaskItem, TaskStatus, TimeEntry, TodayEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::backend::Snapshot;
 
 /// Fields of a work item an offline edit can change.
-pub const FIELDS: [&str; 6] = ["title", "notes", "kind", "priority", "due_date", "module_id"];
+pub const FIELDS: [&str; 7] = ["title", "notes", "kind", "priority", "due_date", "module_id", "estimate_minutes"];
 
 /// One change waiting for the server.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -57,6 +60,13 @@ pub enum Change {
     SetPlan {
         day: String,
         task_ids: Vec<String>,
+    },
+    /// A time entry made or changed (a timer started or stopped too).
+    SaveTime {
+        entry: TimeEntry,
+    },
+    DeleteTime {
+        id: String,
     },
 }
 
@@ -141,6 +151,16 @@ impl Outbox {
                 self.changes.retain(|c| !matches!(c, Change::SetPlan { day: d, .. } if *d == day));
                 self.changes.push(Change::SetPlan { day, task_ids });
             }
+            Change::SaveTime { entry } => {
+                // The latest version of an entry is all the server needs.
+                if let Some(Change::SaveTime { entry: old }) =
+                    self.changes.iter_mut().find(|c| matches!(c, Change::SaveTime { entry: e } if e.id == entry.id))
+                {
+                    *old = entry;
+                    return;
+                }
+                self.changes.push(Change::SaveTime { entry });
+            }
             other => self.changes.push(other),
         }
     }
@@ -212,6 +232,7 @@ pub fn create(
         cycle_id: None,
         module_id: None,
         archived_at: None,
+        estimate_minutes: None,
     };
     copy.tasks.push(task.clone());
     renumber(copy, lane_id);
@@ -284,6 +305,23 @@ pub fn apply(copy: &mut Snapshot, change: &Change) -> Result<Option<TaskItem>, o
             renumber(copy, &lane);
             Ok(copy.tasks.iter().find(|t| t.id == *id).cloned())
         }
+        Change::SaveTime { entry } => {
+            if entry.ended_at.is_none() {
+                // One timer at a time, as on the server.
+                for other in copy.time.iter_mut().filter(|e| e.ended_at.is_none() && e.id != entry.id) {
+                    other.ended_at = Some(entry.started_at.max(other.started_at));
+                }
+            }
+            match copy.time.iter_mut().find(|e| e.id == entry.id) {
+                Some(saved) => *saved = entry.clone(),
+                None => copy.time.push(entry.clone()),
+            }
+            Ok(None)
+        }
+        Change::DeleteTime { id } => {
+            copy.time.retain(|e| e.id != *id);
+            Ok(None)
+        }
         Change::SetPlan { day, task_ids } => {
             copy.today.retain(|e| e.day != *day);
             let mut seen = std::collections::HashSet::new();
@@ -316,6 +354,7 @@ pub enum Plan {
 fn text(field: &str, value: &Value, copy: &Snapshot) -> String {
     match (field, value) {
         (_, Value::Null) => "None".into(),
+        ("estimate_minutes", Value::Number(n)) => openboard_core::format_minutes(n.as_i64().unwrap_or_default()),
         ("module_id", Value::String(id)) => {
             copy.modules.iter().find(|m| m.id == *id).map(|m| m.name.clone()).unwrap_or_else(|| id.clone())
         }
@@ -477,6 +516,15 @@ pub fn reconcile(change: &Change, server: &Snapshot, ids: &HashMap<String, Strin
             let task_ids = task_ids.iter().map(|id| real(id)).filter(|id| !is_local(id)).collect();
             (Plan::Send(Change::SetPlan { day: day.clone(), task_ids }), vec![])
         }
+        Change::SaveTime { entry } => {
+            let task_id = real(&entry.task_id);
+            // On a work item made offline that never reached the server: nothing to attach it to.
+            if is_local(&task_id) {
+                return (Plan::Skip, vec![]);
+            }
+            (Plan::Send(Change::SaveTime { entry: TimeEntry { task_id, ..entry.clone() } }), vec![])
+        }
+        Change::DeleteTime { .. } => (Plan::Send(change.clone()), vec![]),
     }
 }
 
@@ -493,6 +541,8 @@ pub fn with_ids(change: &Change, ids: &HashMap<String, String>) -> Change {
         | Change::Archive { id }
         | Change::Restore { id } => *id = real(id),
         Change::SetPlan { task_ids, .. } => task_ids.iter_mut().for_each(|id| *id = real(id)),
+        Change::SaveTime { entry } => entry.task_id = real(&entry.task_id),
+        Change::DeleteTime { .. } => {}
     }
     change
 }
@@ -543,6 +593,7 @@ mod tests {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            estimate_minutes: None,
         };
         Snapshot {
             projects: vec![project],
@@ -644,5 +695,39 @@ mod tests {
             &ids,
         );
         assert_eq!(plan, Plan::Send(Change::SetPlan { day: "d".into(), task_ids: vec!["b".into()] }));
+    }
+
+    #[test]
+    fn time_entries_wait_and_are_sent_once() {
+        let mut copy = snapshot();
+        let entry = |id: &str, task: &str, start: i64, end: Option<i64>| TimeEntry {
+            id: id.into(),
+            task_id: task.into(),
+            started_at: start,
+            ended_at: end,
+            note: String::new(),
+        };
+        apply(&mut copy, &Change::SaveTime { entry: entry("t1", "a", 1_000, None) }).unwrap();
+        // Starting another ends the first where the second starts.
+        apply(&mut copy, &Change::SaveTime { entry: entry("t2", "b", 5_000, None) }).unwrap();
+        assert_eq!(copy.time.iter().find(|e| e.id == "t1").unwrap().ended_at, Some(5_000));
+        apply(&mut copy, &Change::SaveTime { entry: entry("t2", "b", 5_000, Some(9_000)) }).unwrap();
+        assert_eq!(copy.time.len(), 2);
+        apply(&mut copy, &Change::DeleteTime { id: "t1".into() }).unwrap();
+        assert_eq!(copy.time.len(), 1);
+
+        // Saving the same entry twice keeps one change: its latest version.
+        let mut outbox = Outbox::default();
+        outbox.push(Change::SaveTime { entry: entry("t3", "a", 1, None) });
+        outbox.push(Change::SaveTime { entry: entry("t3", "a", 1, Some(2)) });
+        assert_eq!(outbox.changes, vec![Change::SaveTime { entry: entry("t3", "a", 1, Some(2)) }]);
+
+        // Time on a work item made offline gets its server id, or is dropped if it never got one.
+        let mut ids = HashMap::new();
+        ids.insert("local-1".to_string(), "b".to_string());
+        let (plan, _) = reconcile(&Change::SaveTime { entry: entry("t4", "local-1", 1, Some(2)) }, &copy, &ids);
+        assert_eq!(plan, Plan::Send(Change::SaveTime { entry: entry("t4", "b", 1, Some(2)) }));
+        let (plan, _) = reconcile(&Change::SaveTime { entry: entry("t5", "local-9", 1, Some(2)) }, &copy, &ids);
+        assert_eq!(plan, Plan::Skip);
     }
 }

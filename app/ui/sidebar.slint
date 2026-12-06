@@ -169,7 +169,7 @@ export component Sidebar inherits Rectangle {
         SidebarRow {
             icon: Icons.house;
             text: "Home";
-            selected: App.project-index == -1 && !App.today-open;
+            selected: App.project-index == -1 && !App.today-open && !App.calendar-open;
             clicked => { Api.go-home(); }
         }
 
@@ -179,6 +179,62 @@ export component Sidebar inherits Rectangle {
             trailing: App.today-open-count > 0 ? App.today-open-count : "";
             selected: App.project-index == -1 && App.today-open;
             clicked => { Api.go-today(); }
+        }
+
+        SidebarRow {
+            icon: Icons.calendar;
+            text: "Calendar";
+            selected: App.project-index == -1 && App.calendar-open;
+            clicked => { Api.go-calendar(); }
+        }
+
+        // The running timer: open its work item, or stop it.
+        if App.timer-running: Rectangle {
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.accent.with-alpha(timer-touch.has-hover ? 0.22 : 0.14);
+            timer-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Api.open-task("", App.timer-task); }
+            }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 8px;
+                Icon {
+                    source: Icons.timer;
+                    size: 15px;
+                    tint: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Text {
+                    text: App.timer-ref + "  " + App.timer-title;
+                    color: Theme.side-text;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: App.timer-elapsed;
+                    color: Theme.accent;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                IconButton {
+                    icon: Icons.square;
+                    icon-size: 12px;
+                    tint: Theme.accent;
+                    tooltip: "Stop the timer";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Api.stop-timer(); }
+                }
+            }
         }
 
         Rectangle { height: 8px; }
@@ -244,6 +300,18 @@ export component Sidebar inherits Rectangle {
                     text: "Labels";
                     selected: App.project-index >= 0 && App.page == 3;
                     clicked => { Api.go-project(App.space-index); Api.go-page(3); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.calendar;
+                    text: "Calendar";
+                    selected: App.project-index >= 0 && App.page == 5;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(5); }
+                }
+                if App.space-index >= 0: SidebarRow {
+                    icon: Icons.clock;
+                    text: "Time";
+                    selected: App.project-index >= 0 && App.page == 6;
+                    clicked => { Api.go-project(App.space-index); Api.go-page(6); }
                 }
                 if App.space-index >= 0: SidebarRow {
                     icon: Icons.archive;

@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openboard_core::{
-    CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset, Module, NewProject, Pin, PinKind,
-    Project, ProjectStore, Reminder, ReminderKind, ReminderSettings, SearchResults, TaskChange, TaskItem, TaskLabel,
-    TaskStatus, Template, TodayEntry, TodayPlan, WeeklyReview,
+    CalendarMonth, CoreError, ImportMode, ImportSummary, Lane, MarkdownOptions, MarkdownPreset, Module, NewProject,
+    Pin, PinKind, Project, ProjectStore, Reminder, ReminderKind, ReminderSettings, SearchResults, TaskChange, TaskItem,
+    TaskLabel, TaskStatus, Template, TimeEntry, TimesheetOptions, TodayEntry, TodayPlan, WeeklyReview,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -424,7 +424,10 @@ impl Store {
                 return r.read(|d| {
                     let keys = d.projects.iter().map(|p| (p.id.clone(), p.key.clone())).collect();
                     let lanes = d.lanes.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
-                    openboard_core::weekly_review(&day, utc_offset_minutes, &d.today, &d.tasks, &keys, &lanes)
+                    let mut names: HashMap<String, String> = d.projects.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+                    names.extend(d.modules.iter().map(|m| (m.id.clone(), m.name.clone())));
+                    let tasks: Vec<TaskItem> = d.tasks.iter().filter(|t| t.archived_at.is_none()).cloned().collect();
+                    openboard_core::weekly_review(&day, utc_offset_minutes, &d.today, &tasks, &keys, &lanes, &d.time, &names)
                 });
             }
             r.ask("weekly_review", json!({ "day": day, "utc_offset_minutes": utc_offset_minutes }))
@@ -439,6 +442,116 @@ impl Store {
     /// A test push from the server; phone reminders need one.
     pub fn test_reminder(&self) -> Result<(), CoreError> {
         either!(self, _s => Err(failure("Phone reminders come from your OpenBoard server. Connect to it in Settings › Sync first.")), r => r.call("test_reminder", json!({})).map(|_| ()))
+    }
+
+    // ---------- Calendar ----------
+
+    /// A month of due dates for a project, or every active project when `project_id` is empty. On a
+    /// server it's worked out from our copy, so it shows offline too.
+    pub fn calendar(
+        &self,
+        project_id: String,
+        month: String,
+        today: String,
+        include_done: bool,
+    ) -> Result<CalendarMonth, CoreError> {
+        either!(self, s => s.calendar(project_id, month, today, include_done), r => r.read(|d| {
+            let archived: std::collections::HashSet<&str> =
+                d.projects.iter().filter(|p| p.archived).map(|p| p.id.as_str()).collect();
+            let tasks: Vec<TaskItem> = d.tasks.iter()
+                .filter(|t| !archived.contains(t.project_id.as_str()) && (project_id.is_empty() || t.project_id == project_id))
+                .cloned().collect();
+            openboard_core::calendar_month(&month, &today, &tasks, include_done)
+        })?)
+    }
+
+    // ---------- Time ----------
+
+    /// Every time entry of a project's work items (archived ones too, locally).
+    pub fn time_entries(&self, project_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        either!(self, s => s.time_entries(project_id), r => r.read(|d| {
+            let ids: std::collections::HashSet<&str> =
+                d.tasks.iter().filter(|t| t.project_id == project_id).map(|t| t.id.as_str()).collect();
+            let mut list: Vec<TimeEntry> = d.time.iter().filter(|e| ids.contains(e.task_id.as_str())).cloned().collect();
+            list.sort_by_key(|e| e.started_at);
+            list
+        }))
+    }
+    /// Every time entry, for the totals on cards and the running timer.
+    pub fn all_time_entries(&self) -> Result<Vec<TimeEntry>, CoreError> {
+        either!(self, s => s.all_time_entries(), r => r.read(|d| d.time.clone()))
+    }
+    pub fn task_time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        either!(self, s => s.task_time_entries(task_id), r => r.read(|d| {
+            let mut list: Vec<TimeEntry> = d.time.iter().filter(|e| e.task_id == task_id).cloned().collect();
+            list.sort_by_key(|e| e.started_at);
+            list
+        }))
+    }
+    pub fn running_timer(&self) -> Result<Option<TimeEntry>, CoreError> {
+        either!(self, s => s.running_timer(), r => r.read(|d| d.time.iter().filter(|e| e.ended_at.is_none()).max_by_key(|e| e.started_at).cloned()))
+    }
+    /// Starts a timer now; the running one stops. Offline too.
+    pub fn start_timer(&self, task_id: String) -> Result<TimeEntry, CoreError> {
+        if let Some(running) = self.running_timer()?.filter(|e| e.task_id == task_id) {
+            return Ok(running);
+        }
+        self.save_time_entry(TimeEntry {
+            id: String::new(),
+            task_id,
+            started_at: now_millis(),
+            ended_at: None,
+            note: String::new(),
+        })
+    }
+    /// Stops the running timer now, if any.
+    pub fn stop_timer(&self) -> Result<Option<TimeEntry>, CoreError> {
+        let Some(running) = self.running_timer()? else { return Ok(None) };
+        let end = now_millis().max(running.started_at);
+        self.save_time_entry(TimeEntry { ended_at: Some(end), ..running }).map(Some)
+    }
+    /// Makes or changes an entry. A new one gets its id here, so a copy sent twice stays one.
+    pub fn save_time_entry(&self, entry: TimeEntry) -> Result<TimeEntry, CoreError> {
+        let entry = TimeEntry { id: if entry.id.is_empty() { new_entry_id() } else { entry.id }, ..entry };
+        either!(self, s => s.save_time_entry(entry), r => r.write(
+            || r.act("save_time_entry", json!({ "entry": entry })),
+            |_| Ok(Change::SaveTime { entry: entry.clone() }),
+            |_| Ok(entry.clone()),
+        ))
+    }
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        either!(self, s => s.delete_time_entry(id), r => r.write(
+            || r.act_unit("delete_time_entry", json!({ "id": id })),
+            |_| Ok(Change::DeleteTime { id: id.clone() }),
+            |_| Ok(()),
+        ))
+    }
+    /// A project's timesheet. On a server: the server's (it has archived work items' time too), or,
+    /// offline, from our copy.
+    pub fn timesheet(&self, project_id: String, options: TimesheetOptions) -> Result<String, CoreError> {
+        either!(self, s => s.timesheet(project_id, options), r => {
+            if r.online.load(Ordering::Relaxed) && r.waiting() == 0 {
+                match r.call("timesheet", json!({ "project_id": project_id, "options": options })) {
+                    Ok(answer) => return Ok(answer["text"].as_str().unwrap_or_default().to_string()),
+                    Err(CoreError::Storage { .. }) if !r.online.load(Ordering::Relaxed) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            r.read(|d| {
+                let project = d.projects.iter().find(|p| p.id == project_id).cloned().ok_or_else(|| CoreError::NotFound { id: project_id.clone() })?;
+                let tasks: Vec<TaskItem> = d.tasks.iter().filter(|t| t.project_id == project_id).cloned().collect();
+                let modules: Vec<(String, String)> = sorted(&d.modules, |m| m.project_id == project_id, |m| m.sort_order)
+                    .into_iter().map(|m| (m.id, m.name)).collect();
+                openboard_core::timesheet(&openboard_core::TimesheetSource {
+                    project_name: &project.name,
+                    project_key: &project.key,
+                    tasks: &tasks,
+                    modules: &modules,
+                    entries: &d.time,
+                    now: now_millis(),
+                }, &options)
+            })?
+        })
     }
 
     // ---------- Pins and data ----------
@@ -460,6 +573,22 @@ impl Store {
             Ok(ImportSummary { projects: summary.projects, tasks: summary.tasks })
         })
     }
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
+}
+
+/// An id for a new time entry, unique enough across computers: the time and a random number.
+fn new_entry_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher
+        .write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    let random = hasher.finish();
+    let mut more = std::collections::hash_map::RandomState::new().build_hasher();
+    more.write_u64(random);
+    format!("time-{:x}-{random:016x}{:08x}", now_millis(), more.finish() as u32)
 }
 
 fn sorted<T: Clone>(items: &[T], keep: impl Fn(&T) -> bool, order: impl Fn(&T) -> i64) -> Vec<T> {
@@ -501,6 +630,9 @@ pub struct Snapshot {
     /// Today plans from three weeks back; older servers don't send them.
     #[serde(default)]
     pub today: Vec<TodayEntry>,
+    /// Every time entry; older servers don't send them.
+    #[serde(default)]
+    pub time: Vec<TimeEntry>,
     pub revision: i64,
 }
 
@@ -846,6 +978,12 @@ impl Remote {
                 Change::SetPlan { day, task_ids } => {
                     self.call("set_day_plan", json!({ "day": day, "task_ids": task_ids })).map(drop)
                 }
+                Change::SaveTime { entry } => self.call("save_time_entry", json!({ "entry": entry })).map(drop),
+                Change::DeleteTime { id } => match self.call("delete_time_entry", json!({ "id": id })) {
+                    // Gone already (deleted elsewhere, or with its work item): nothing left to do.
+                    Err(CoreError::InvalidInput { .. }) => Ok(()),
+                    other => other.map(drop),
+                },
             };
             match result {
                 Ok(()) => report.sent += 1,

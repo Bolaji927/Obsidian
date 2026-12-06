@@ -22,6 +22,7 @@ const MIGRATIONS: &[Migration] = &[
     add_templates,
     add_markdown_presets,
     add_today_plans,
+    add_time_tracking,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -39,7 +40,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.estimate_minutes";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -262,6 +263,12 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 /// Today's plans and the settings the apps and the server share (see today.rs).
 fn add_today_plans(conn: &Connection) -> Result<(), CoreError> {
     crate::today::create_tables(conn)
+}
+
+/// An estimate on each task, and the time spent on it (see time.rs).
+fn add_time_tracking(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("ALTER TABLE task ADD COLUMN estimate_minutes INTEGER;")?;
+    crate::time::create_table(conn)
 }
 
 fn add_markdown_presets(conn: &Connection) -> Result<(), CoreError> {
@@ -525,6 +532,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        estimate_minutes: row.get(17)?,
     })
 }
 
@@ -874,15 +882,16 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at, estimate_minutes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             estimate_minutes = excluded.estimate_minutes",
     )?
     .execute(params![
         task.id,
@@ -900,7 +909,8 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.estimate_minutes
     ])?;
     Ok(())
 }

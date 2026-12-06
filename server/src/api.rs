@@ -89,6 +89,7 @@ pub async fn state(State(state): State<AppState>) -> Answer {
         let since = openboard_core::add_days(&crate::reminders::today_utc(), -22).unwrap_or_default();
         Ok(json!({
             "today": store.today_entries(since)?,
+            "time": store.all_time_entries()?,
             "templates": store.templates()?,
             "projects": projects,
             "lanes": lanes,
@@ -218,6 +219,7 @@ fn patch_task(task: &mut TaskItem, patch: &Map<String, Value>) -> Result<(), Fai
             "priority" => task.priority = serde_json::from_value(value.clone())?,
             "due_date" => task.due_date = optional(value, field)?,
             "module_id" => task.module_id = optional(value, field)?,
+            "estimate_minutes" => task.estimate_minutes = serde_json::from_value(value.clone())?,
             other => {
                 return Err(invalid(format!("A task has no field '{other}' to change here.")));
             }
@@ -241,6 +243,9 @@ pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Ans
             | "weekly_review"
             | "reminder_settings"
             | "test_reminder"
+            | "timesheet"
+            | "calendar"
+            | "time_entries"
     );
     let shared = state.clone();
     let result = blocking(&state, move |store| run(store, &op, &body)).await;
@@ -340,6 +345,60 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             }
             let a: A = args(body)?;
             json!(store.weekly_review(a.day, a.utc_offset_minutes)?)
+        }
+        // Time
+        "start_timer" => {
+            #[derive(Deserialize)]
+            struct A {
+                task_id: String,
+            }
+            json!(store.start_timer(args::<A>(body)?.task_id)?)
+        }
+        "stop_timer" => json!(store.stop_timer()?),
+        "save_time_entry" => {
+            #[derive(Deserialize)]
+            struct A {
+                entry: openboard_core::TimeEntry,
+            }
+            json!(store.save_time_entry(args::<A>(body)?.entry)?)
+        }
+        "delete_time_entry" => {
+            store.delete_time_entry(args::<Id>(body)?.id)?;
+            json!({})
+        }
+        "time_entries" => {
+            #[derive(Deserialize)]
+            struct A {
+                project_id: String,
+            }
+            json!(store.time_entries(args::<A>(body)?.project_id)?)
+        }
+        "timesheet" => {
+            #[derive(Deserialize)]
+            struct A {
+                project_id: String,
+                #[serde(default)]
+                options: openboard_core::TimesheetOptions,
+            }
+            let a: A = args(body)?;
+            json!({ "text": store.timesheet(a.project_id, a.options)? })
+        }
+        "calendar" => {
+            #[derive(Deserialize)]
+            struct A {
+                #[serde(default)]
+                project_id: String,
+                month: String,
+                #[serde(default)]
+                today: String,
+                #[serde(default = "yes")]
+                include_done: bool,
+            }
+            fn yes() -> bool {
+                true
+            }
+            let a: A = args(body)?;
+            json!(store.calendar(a.project_id, a.month, a.today, a.include_done)?)
         }
         "reminder_settings" => json!(store.reminder_settings()?),
         "save_reminder_settings" => {

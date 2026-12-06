@@ -10,6 +10,7 @@ mod dates;
 mod icons;
 mod offline;
 mod paths;
+mod planner;
 mod proxy;
 mod settings;
 mod state;
@@ -162,6 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 state.reload(&ui);
             }
             state.reminder_tick(&ui);
+            state.fill_timer(&ui);
             let app = ui.global::<App>();
             if app.get_can_undo() != state.history.can_undo() || app.get_can_redo() != state.history.can_redo() {
                 app.set_can_undo(state.history.can_undo());
@@ -206,6 +208,52 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_go_today, |s, ui| {
         s.go_today();
+    });
+    on!(on_go_calendar, |s, ui| {
+        s.go_calendar();
+    });
+    on!(on_calendar_shift, |s, ui, step: i32| {
+        s.calendar_shift(step);
+    });
+    on!(on_calendar_drop, |s, ui, id: SharedString, day: SharedString| {
+        s.calendar_drop(&ui, &id, &day);
+    });
+    on!(on_calendar_show_day, |s, ui, day: SharedString| {
+        s.planner.day = (!day.is_empty()).then(|| day.to_string());
+    });
+    on!(on_calendar_toggle_done, |s, ui| {
+        s.planner.show_done = !s.planner.show_done;
+    });
+    on!(on_start_timer, |s, ui, id: SharedString| {
+        s.start_timer(&ui, &id);
+    });
+    on!(on_stop_timer, |s, ui| {
+        s.stop_timer(&ui);
+    });
+    on!(on_log_time, |s, ui, id: SharedString, length: SharedString, day: SharedString, note: SharedString| {
+        s.log_time(&ui, &id, &length, &day, &note);
+    });
+    on!(on_delete_time_entry, |s, ui, id: SharedString| {
+        s.delete_time_entry(&ui, &id);
+    });
+    on!(on_set_estimate, |s, ui, id: SharedString, text: SharedString| {
+        s.set_estimate(&ui, &id, &text);
+    });
+    on!(on_time_set_range, |s, ui, range: i32| {
+        s.planner.range = range;
+    });
+    on!(on_time_set_custom, |s, ui, from: SharedString, to: SharedString| {
+        s.time_set_custom(&ui, &from, &to);
+    });
+    on!(on_time_set_group, |s, ui, group: i32| {
+        s.planner.group = group;
+    });
+    on!(on_time_save, |s, ui, format: SharedString| {
+        s.time_save(&ui, &format);
+    });
+    on!(on_time_copy, |s, ui| {
+        let _ = &s;
+        State::toast(&ui, "Timesheet copied as Markdown.");
     });
     on!(on_today_shift, |s, ui, step: i32| {
         s.today.offset = if step == 0 { 0 } else { s.today.offset + step as i64 };

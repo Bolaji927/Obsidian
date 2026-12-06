@@ -82,6 +82,34 @@ export struct CardItem {
     project-color: color,
     lane: string,
     note: string,
+    // Time spent, like "2h 15m" or "2h 15m / 4h"; empty when none and no estimate.
+    time: string,
+    // The timer runs on it now.
+    timing: bool,
+}
+
+// One day on the calendar: its cards, the first few of them, and how many more.
+export struct CalendarDayItem {
+    day: string,
+    date: int,
+    in-month: bool,
+    today: bool,
+    cards: [CardItem],
+    more: int,
+}
+
+// A time entry in the task panel or the Time page. kind: 0 entry, 1 group heading.
+export struct TimeRow {
+    kind: int,
+    id: string,
+    task-id: string,
+    title: string,
+    day: string,
+    start: string,
+    end: string,
+    length: string,
+    note: string,
+    running: bool,
 }
 
 export struct LaneItem {
@@ -135,6 +163,11 @@ export struct TaskDetail {
     project-color: color,
     pinned: bool,
     archived: bool,
+    estimate: string,
+    time-total: string,
+    // Time spent against the estimate, 0 to 1 and over.
+    time-fraction: float,
+    timing: bool,
 }
 
 // kind: 0 task, 1 project, 2 module, 3 label, 4 command
@@ -200,7 +233,7 @@ export global App {
     // The project the sidebar shows; kept while Home is open.
     in-out property <int> space-index: -1;
     in-out property <ProjectItem> space;
-    // 0 overview, 1 work items, 2 modules, 3 labels, 4 archive
+    // 0 overview, 1 work items, 2 modules, 3 labels, 4 archive, 5 calendar, 6 time
     in-out property <int> page: 1;
     in-out property <bool> sidebar-visible: true;
     in-out property <length> sidebar-width: 264px;
@@ -279,6 +312,34 @@ export global App {
     in-out property <bool> reminders-weekends;
     in-out property <bool> can-undo;
     in-out property <bool> can-redo;
+    // The calendar: a project's (page 5) or every project's (calendar-open on Home).
+    in-out property <bool> calendar-open: false;
+    in-out property <string> calendar-title;
+    in-out property <bool> calendar-is-current: true;
+    in-out property <[[CalendarDayItem]]> calendar-weeks;
+    in-out property <[CardItem]> calendar-tbd;
+    in-out property <[CardItem]> calendar-undated;
+    in-out property <bool> calendar-show-done: true;
+    in-out property <CalendarDayItem> calendar-day;
+    in-out property <bool> calendar-day-open: false;
+    // The running timer, shown in the sidebar.
+    in-out property <bool> timer-running;
+    in-out property <string> timer-task;
+    in-out property <string> timer-ref;
+    in-out property <string> timer-title;
+    in-out property <string> timer-elapsed;
+    // The task panel's time entries.
+    in-out property <[TimeRow]> task-time;
+    // The Time page: range (0 this week, 1 last week, 2 this month, 3 last month, 4 all, 5 custom), grouping (0 work item, 1 module).
+    in-out property <int> time-range: 0;
+    in-out property <int> time-group: 0;
+    in-out property <string> time-from;
+    in-out property <string> time-to;
+    in-out property <string> time-range-label;
+    in-out property <string> time-total;
+    in-out property <[TimeRow]> time-rows;
+    // The timesheet as Markdown, for Copy.
+    in-out property <string> time-text;
     in-out property <[CardItem]> due-week;
     in-out property <[CardItem]> in-progress;
 
@@ -353,6 +414,21 @@ export global Api {
     callback resolve-all(bool);
     callback redo();
     callback go-project(int);
+    callback go-calendar();
+    callback calendar-shift(int);
+    callback calendar-drop(string, string);
+    callback calendar-show-day(string);
+    callback calendar-toggle-done();
+    callback start-timer(string);
+    callback stop-timer();
+    callback log-time(string, string, string, string);
+    callback delete-time-entry(string);
+    callback set-estimate(string, string);
+    callback time-set-range(int);
+    callback time-set-custom(string, string);
+    callback time-set-group(int);
+    callback time-save(string);
+    callback time-copy();
     callback go-page(int);
     callback next-project(int);
     callback set-layout(int);

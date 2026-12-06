@@ -29,6 +29,9 @@ const READS: &[&str] = &[
     "export_markdown",
     "get_today",
     "weekly_review",
+    "get_calendar",
+    "list_time",
+    "export_timesheet",
 ];
 
 fn writes(message: &Value) -> bool {

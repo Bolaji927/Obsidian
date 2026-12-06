@@ -2,7 +2,8 @@ import { ScrollView, TextEdit, DatePickerPopup } from "std-widgets.slint";
 import { Theme, Colors } from "theme.slint";
 import { Icons } from "icons.slint";
 import { App, Api, ChangeItem } from "data.slint";
-import { Icon, ProjectGlyph, Button, IconButton, ValueButton, LabelChip, KindIcon, PriorityIcon, StatusIcon, PopupSurface, MenuRow, MenuSeparator, Segmented, EmptyText, InlineField } from "components.slint";
+import { TimeEntryRow } from "calendar.slint";
+import { Icon, ProjectGlyph, Button, IconButton, ValueButton, LabelChip, KindIcon, PriorityIcon, StatusIcon, PopupSurface, MenuRow, MenuSeparator, Segmented, EmptyText, InlineField, ProgressBar } from "components.slint";
 
 component PropertyRow inherits Rectangle {
     in property <string> label;
@@ -281,7 +282,7 @@ export component TaskPanel inherits Rectangle {
                 height: tabs.height;
                 VerticalLayout {
                     padding-top: 8px;
-                    padding-right: 4px;
+                    padding-right: 14px;
                     spacing: 4px;
                     alignment: start;
                     HorizontalLayout {
@@ -458,6 +459,53 @@ export component TaskPanel inherits Rectangle {
                         }
                     }
 
+                    PropertyRow {
+                        label: "Estimate";
+                        icon: Icons.clock;
+                        estimate := InlineField {
+                            width: 96px;
+                            text: App.task.estimate;
+                            placeholder: "None";
+                            accepted(text) => {
+                                Api.set-estimate(App.task.id, text);
+                                self.text = App.task.estimate;
+                            }
+                            cancelled => { self.text = App.task.estimate; }
+                        }
+                    }
+
+                    PropertyRow {
+                        label: "Time";
+                        icon: Icons.timer;
+                        Text {
+                            text: App.task.time-total == "" ? "None yet" : App.task.time-total + (App.task.estimate != "" ? " of " + App.task.estimate : "");
+                            color: App.task.time-fraction > 1 ? Theme.red : App.task.time-total == "" ? Theme.text-3 : Theme.text;
+                            font-size: 12.5px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+
+                        if !App.task.archived: Button {
+                            text: App.task.timing ? "Stop" : "Start";
+                            has-icon: true;
+                            icon: App.task.timing ? Icons.square : Icons.play;
+                            prominent: App.task.timing;
+                            button-height: 24px;
+                            clicked => {
+                                if App.task.timing {
+                                    Api.stop-timer();
+                                } else {
+                                    Api.start-timer(App.task.id);
+                                }
+                            }
+                        }
+                    }
+
+                    if App.task.estimate != "" && App.task.time-total != "": ProgressBar {
+                        fraction: App.task.time-fraction;
+                        tint: App.task.time-fraction > 1 ? Theme.red : Theme.accent;
+                    }
+
                     Rectangle { height: 14px; }
 
                     Text {
@@ -478,6 +526,56 @@ export component TaskPanel inherits Rectangle {
                                 root.save-notes();
                             }
                         }
+                    }
+
+                    Rectangle { height: 14px; }
+
+                    Text {
+                        text: "Time log";
+                        color: Theme.text;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                    }
+
+                    // Log time by hand: how long, which day, a note.
+                    HorizontalLayout {
+                        spacing: 6px;
+                        log-length := InlineField {
+                            width: 74px;
+                            placeholder: "1h 30m";
+                            accepted => { log-button.clicked(); }
+                        }
+
+                        log-day := InlineField {
+                            width: 86px;
+                            placeholder: "Today";
+                            accepted => { log-button.clicked(); }
+                        }
+
+                        log-note := InlineField {
+                            horizontal-stretch: 1;
+                            placeholder: "Note";
+                            accepted => { log-button.clicked(); }
+                        }
+
+                        log-button := Button {
+                            text: "Log";
+                            button-height: 24px;
+                            enabled: log-length.text != "";
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                if log-length.text != "" {
+                                    Api.log-time(App.task.id, log-length.text, log-day.text, log-note.text);
+                                    log-length.text = "";
+                                    log-note.text = "";
+                                }
+                            }
+                        }
+                    }
+
+                    for row in App.task-time: TimeEntryRow {
+                        entry: row;
+                        show-title: false;
                     }
 
                     Rectangle { height: 14px; }

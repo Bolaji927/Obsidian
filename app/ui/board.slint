@@ -22,6 +22,8 @@ export global Drag {
     // The lane under the pointer and the slot among its cards, counting the dragged card's own place.
     in-out property <string> lane;
     in-out property <int> slot: -1;
+    // On the calendar: the day under the pointer (`TBD` or `none` for the side lists).
+    in-out property <string> day;
 }
 
 // What a card shows. Used on the board and for the card under the pointer while dragging.
@@ -103,11 +105,16 @@ export component CardBody inherits Rectangle {
                 max-width: 120px;
             }
         }
-        if Theme.show-due && card.due != "": HorizontalLayout {
+        if (Theme.show-due && card.due != "") || card.time != "": HorizontalLayout {
             alignment: start;
-            DueChip {
+            spacing: 4px;
+            if Theme.show-due && card.due != "": DueChip {
                 text: card.due;
                 tone: card.due-tone;
+            }
+            if card.time != "": TextChip {
+                icon: card.timing ? Icons.timer : Icons.clock;
+                text: card.time;
             }
         }
     }

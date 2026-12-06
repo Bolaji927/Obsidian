@@ -207,6 +207,7 @@ impl State {
         self.selected_task = None;
         self.today.open = true;
         self.today.offset = 0;
+        self.planner.open = false;
     }
 
     pub fn plan(&mut self, ui: &MainWindow, id: &str) {

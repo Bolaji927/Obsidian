@@ -341,6 +341,7 @@ fn add_tasks(
             cycle_id: None,
             module_id: module_id.map(str::to_string),
             archived_at: None,
+            estimate_minutes: None,
         }
         .with_status(lane.status);
         order.push(task.id.clone());

@@ -1,6 +1,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod agent;
+mod calendar;
 pub mod cli;
 mod db;
 mod error;
@@ -10,9 +11,11 @@ pub mod previous;
 mod search;
 mod store;
 mod templates;
+mod time;
 mod today;
 mod transfer;
 
+pub use calendar::{CalendarDay, CalendarMonth, month as calendar_month};
 pub use error::CoreError;
 pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions, MarkdownPreset};
 pub use model::{
@@ -22,6 +25,10 @@ pub use model::{
 pub use search::SearchResults;
 pub use store::ProjectStore;
 pub use templates::{Template, TemplateKind, TemplateLabel, TemplateLane, TemplateModule, TemplateTask};
+pub use time::{
+    TaskTime, TimeEntry, TimesheetFormat, TimesheetGroup, TimesheetOptions, TimesheetSource, format_minutes, local_day,
+    parse_minutes, range_days as timesheet_range, task_totals, timesheet,
+};
 pub use today::{
     Reminder, ReminderKind, ReminderSettings, TodayEntry, TodayPlan, WeeklyReview, add_days, compose as compose_today,
     reminder as today_reminder, weekday, weekly_review,

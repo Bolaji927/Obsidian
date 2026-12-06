@@ -12,6 +12,7 @@ import { IconButton } from "components.slint";
 import { Sidebar } from "sidebar.slint";
 import { Drag, CardBody } from "board.slint";
 import { TodayPage, CheckinSheet, ReviewSheet } from "today.slint";
+import { CalendarPage, TimePage } from "calendar.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
 import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
@@ -262,7 +263,10 @@ export component MainWindow inherits Window {
                 }
 
                 if App.project-index == -1 && App.today-open: TodayPage { }
-                if App.project-index == -1 && !App.today-open: HomePage {
+                if App.project-index == -1 && App.calendar-open: CalendarPage {
+                    all: true;
+                }
+                if App.project-index == -1 && !App.today-open && !App.calendar-open: HomePage {
                     new-project => { App.new-project-open = true; }
                 }
                 if App.project-index >= 0: VerticalLayout {
@@ -288,6 +292,12 @@ export component MainWindow inherits Window {
                         vertical-stretch: 1;
                     }
                     if App.page == 4: ArchivePage {
+                        vertical-stretch: 1;
+                    }
+                    if App.page == 5: CalendarPage {
+                        vertical-stretch: 1;
+                    }
+                    if App.page == 6: TimePage {
                         vertical-stretch: 1;
                     }
                 }

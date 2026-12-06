@@ -344,6 +344,7 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            estimate_minutes: None,
         }
         .with_status(lane.status);
         if at_top {
@@ -359,7 +360,7 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, cycle, and module. Lanes change through `move_task`,
+    /// Saves title, notes, type, priority, due date, estimate, cycle, and module. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         let title = required_text(&task.title, "Task title")?;
@@ -384,6 +385,7 @@ impl ProjectStore {
             due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
+            estimate_minutes: crate::time::normalized_estimate(task.estimate_minutes)?,
             ..saved.clone()
         };
         db::upsert_task(&connection, &edited)?;
@@ -714,6 +716,10 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             id.as_deref().and_then(|id| db::cycle(connection, id).ok()).map(|c| c.name).unwrap_or_default()
         };
         record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
+    }
+    if saved.estimate_minutes != edited.estimate_minutes {
+        let shown = |m: Option<i64>| m.map(crate::time::format_minutes).unwrap_or_default();
+        record(connection, id, "estimate", &shown(saved.estimate_minutes), &shown(edited.estimate_minutes))?;
     }
     Ok(())
 }

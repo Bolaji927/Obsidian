@@ -319,7 +319,7 @@ component ProjectMenu inherits PopupWindow {
 export component PageHeader inherits Rectangle {
     callback edit-theme();
     height: 52px;
-    property <string> page-name: App.page == 0 ? "Overview" : App.page == 1 ? "Work items" : App.page == 2 ? "Modules" : App.page == 3 ? "Labels" : "Archive";
+    property <string> page-name: App.page == 0 ? "Overview" : App.page == 1 ? "Work items" : App.page == 2 ? "Modules" : App.page == 3 ? "Labels" : App.page == 5 ? "Calendar" : App.page == 6 ? "Time" : "Archive";
     property <bool> renaming: false;
     menu := ProjectMenu {
         x: parent.width - 228px;

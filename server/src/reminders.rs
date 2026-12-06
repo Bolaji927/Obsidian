@@ -61,6 +61,7 @@ fn tick(store: &ProjectStore) -> Result<(), String> {
         return Ok(());
     }
     let (day, weekday, minutes, offset) = local_now(&settings);
+    long_timer(store, &settings)?;
     for kind in settings.due_at(weekday, minutes, WINDOW) {
         let key = format!("sent:{}", kind.key());
         if store.app_setting(&key).map_err(|e| e.to_string())?.as_deref() == Some(day.as_str()) {
@@ -72,6 +73,38 @@ fn tick(store: &ProjectStore) -> Result<(), String> {
         store.set_app_setting(&key, &day).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// A timer running this long gets one push asking whether it's still meant to run.
+pub const LONG_TIMER_MINUTES: i64 = 4 * 60;
+
+/// One push per running timer, once it has run `LONG_TIMER_MINUTES`.
+fn long_timer(store: &ProjectStore, settings: &ReminderSettings) -> Result<(), String> {
+    let Some(entry) = store.running_timer().map_err(|e| e.to_string())? else { return Ok(()) };
+    let now = Utc::now().timestamp_millis();
+    if entry.minutes(now) < LONG_TIMER_MINUTES
+        || store.app_setting("sent:timer").map_err(|e| e.to_string())?.as_deref() == Some(entry.id.as_str())
+    {
+        return Ok(());
+    }
+    let task = store.task(entry.task_id.clone()).map_err(|e| e.to_string())?;
+    let keys = store.keys_by_project().map_err(|e| e.to_string())?;
+    let name =
+        format!("{}-{} {}", keys.get(&task.project_id).map(String::as_str).unwrap_or("?"), task.number, task.title);
+    let click = if settings.app_url.is_empty() { String::new() } else { format!("{}/#today", settings.app_url) };
+    send(
+        settings,
+        &Push {
+            title: "Timer still running".into(),
+            body: format!(
+                "{name} has been timed for {}. Still working on it? Stop the timer if not.",
+                openboard_core::format_minutes(entry.minutes(now))
+            ),
+            tags: "stopwatch",
+            click,
+        },
+    )?;
+    store.set_app_setting("sent:timer", &entry.id).map_err(|e| e.to_string())
 }
 
 /// A push: title, text, tags (ntfy emoji names), and where a tap goes.

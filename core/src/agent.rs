@@ -14,6 +14,7 @@ use crate::markdown::MarkdownOptions;
 use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 use crate::templates::Template;
+use crate::time::{TimeEntry, TimesheetFormat, TimesheetGroup, TimesheetOptions, format_minutes, parse_minutes};
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
 /// Where the guide ends in `AGENTS.md`; what follows is for people and agents changing OpenBoard's code.
@@ -90,6 +91,7 @@ pub const TOOLS: &[Tool] = &[
                     "due": { "type": "string", "description": "YYYY-MM-DD, or TBD (to be decided)" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "estimate": { "type": "string", "description": "How long it should take, like 4h or 1h 30m" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -114,7 +116,8 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "estimate": { "type": "string", "description": "Like 4h or 1h 30m, or empty to clear" }
                 },
                 "required": ["id"]
             })
@@ -245,6 +248,92 @@ pub const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": { "day": { "type": "string", "description": "YYYY-MM-DD in the week; today (UTC) when left out" } } }),
     },
     Tool {
+        name: "get_calendar",
+        description: "A month of due dates, Monday first: each day's work items, plus the open ones due TBD or with no due date. One project, or every project when project is left out.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB; left out for every project" },
+                    "month": { "type": "string", "description": "YYYY-MM; this month (UTC) when left out" },
+                    "include_done": { "type": "boolean", "description": "Done work items on their days too (default true)" }
+                }
+            })
+        },
+    },
+    Tool {
+        name: "start_timer",
+        description: "Start tracking time on a work item now. One timer runs at a time: the one that was running stops.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "string", "description": "Task id, like WEB-12" }, "note": { "type": "string" } },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "stop_timer",
+        description: "Stop the running timer, if any, and say what it logged.",
+        schema: || json!({ "type": "object", "properties": { "note": { "type": "string", "description": "A note for the entry" } } }),
+    },
+    Tool {
+        name: "log_time",
+        description: "Log time spent on a work item by hand: a duration (ending now, or from start) or a start and an end. Times are HH:MM on day, in UTC unless utc_offset is given.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "duration": { "type": "string", "description": "Like 1h 30m, 90m, 1.5h, or 1:30" },
+                    "day": { "type": "string", "description": "YYYY-MM-DD; today when left out" },
+                    "start": { "type": "string", "description": "HH:MM" },
+                    "end": { "type": "string", "description": "HH:MM" },
+                    "note": { "type": "string" },
+                    "utc_offset": { "type": "string", "description": "The person's offset from UTC, like -05:00 or +01:00" }
+                },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "list_time",
+        description: "Time logged on a work item, or in a project between two days: each entry's day, start, end, length, and note, with totals.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "project": { "type": "string", "description": "Project key, instead of id" },
+                    "from": { "type": "string", "description": "YYYY-MM-DD" },
+                    "to": { "type": "string", "description": "YYYY-MM-DD" },
+                    "range": { "type": "string", "enum": ["today", "this_week", "last_week", "this_month", "last_month", "last_30_days"] },
+                    "utc_offset": { "type": "string", "description": "Like -05:00; times are UTC otherwise" }
+                }
+            })
+        },
+    },
+    Tool {
+        name: "export_timesheet",
+        description: "A project's timesheet between two days, as Markdown or CSV: entries grouped by work item or by module, each with its day, start, end, length, and note, with totals. Returns the text; nothing is changed.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "from": { "type": "string", "description": "First day, YYYY-MM-DD" },
+                    "to": { "type": "string", "description": "Last day, YYYY-MM-DD" },
+                    "range": { "type": "string", "enum": ["today", "this_week", "last_week", "this_month", "last_month", "last_30_days"], "description": "Instead of from and to" },
+                    "group_by": { "type": "string", "enum": ["task", "module"] },
+                    "format": { "type": "string", "enum": ["markdown", "csv"] },
+                    "modules": { "type": "array", "items": { "type": "string" }, "description": "Only these modules, by name; \"No module\" for work items in none" },
+                    "utc_offset": { "type": "string", "description": "Like -05:00; times are UTC otherwise" }
+                },
+                "required": ["project"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -275,6 +364,12 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "get_today" => get_today(store, &args),
         "plan_today" => plan_today(store, &args),
         "weekly_review" => weekly_review(store, &args),
+        "get_calendar" => get_calendar(store, &args),
+        "start_timer" => start_timer(store, &args),
+        "stop_timer" => stop_timer(store, &args),
+        "log_time" => log_time(store, &args),
+        "list_time" => list_time(store, &args),
+        "export_timesheet" => export_timesheet(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -350,6 +445,9 @@ impl Context {
         });
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
+        }
+        if let Some(estimate) = task.estimate_minutes {
+            value["estimate"] = json!(format_minutes(estimate));
         }
         if full {
             value["project"] = json!(self.project.name);
@@ -534,6 +632,266 @@ fn weekly_review(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> 
     }))
 }
 
+fn now_millis() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// `estimate`: None when not given, Some(None) to clear, Some(Some(minutes)) to set.
+fn estimate_arg(args: &Args) -> Result<Option<Option<i64>>, CoreError> {
+    match args.text("estimate") {
+        None => Ok(None),
+        Some(text) if text.trim().is_empty() || text.trim() == "0" => Ok(Some(None)),
+        Some(text) => Ok(Some(Some(parse_minutes(&text)?))),
+    }
+}
+
+/// `utc_offset` as minutes east of UTC: `-05:00`, `+1`, `+0530`, or minutes like `-300`.
+fn offset_arg(args: &Args) -> Result<i32, CoreError> {
+    let Some(text) = args.text("utc_offset").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) else {
+        return Ok(0);
+    };
+    let bad = || CoreError::invalid(format!("'{text}' is not a UTC offset like -05:00 or +01:00."));
+    let (sign, rest) = match text.chars().next() {
+        Some('-') => (-1, &text[1..]),
+        Some('+') => (1, &text[1..]),
+        _ => (1, text.as_str()),
+    };
+    let minutes = if let Some((h, m)) = rest.split_once(':') {
+        h.parse::<i32>().map_err(|_| bad())? * 60 + m.parse::<i32>().map_err(|_| bad())?
+    } else if rest.len() == 4 {
+        rest[..2].parse::<i32>().map_err(|_| bad())? * 60 + rest[2..].parse::<i32>().map_err(|_| bad())?
+    } else {
+        let n: i32 = rest.parse().map_err(|_| bad())?;
+        if n.abs() <= 14 { n * 60 } else { n }
+    };
+    if minutes.abs() > 14 * 60 {
+        return Err(bad());
+    }
+    Ok(sign * minutes)
+}
+
+/// `HH:MM` on a day, for a reader `offset` minutes east of UTC, as milliseconds.
+fn time_on(day: &str, time: &str, offset: i32) -> Result<i64, CoreError> {
+    let days = crate::markdown::days_from_civil(day)
+        .ok_or_else(|| CoreError::invalid(format!("'{day}' is not a day in YYYY-MM-DD form.")))?;
+    let bad = || CoreError::invalid(format!("'{time}' is not a time like 09:30."));
+    let (h, m) = time.trim().split_once(':').ok_or_else(bad)?;
+    let (h, m): (i64, i64) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+    if !(0..24).contains(&h) || !(0..60).contains(&m) {
+        return Err(bad());
+    }
+    Ok(days * 86_400_000 + (h * 60 + m - i64::from(offset)) * 60_000)
+}
+
+fn entry_json(entry: &TimeEntry, task: Option<String>, offset: i32, now: i64) -> Value {
+    let clock = |millis: i64| {
+        let minutes = (millis + i64::from(offset) * 60_000).div_euclid(60_000).rem_euclid(1440);
+        format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    };
+    let mut value = json!({
+        "day": crate::markdown::day(entry.started_at, offset),
+        "start": clock(entry.started_at),
+        "end": entry.ended_at.map(clock),
+        "length": format_minutes(entry.minutes(now)),
+        "minutes": entry.minutes(now),
+        "note": entry.note,
+    });
+    if entry.ended_at.is_none() {
+        value["running"] = json!(true);
+    }
+    if let Some(task) = task {
+        value["task"] = json!(task);
+    }
+    value
+}
+
+/// `WEB-12 Title` for a work item id (a UUID).
+fn task_name(store: &ProjectStore, task_id: &str) -> Result<String, CoreError> {
+    let task = store.task(task_id.to_string())?;
+    let keys = store.keys_by_project()?;
+    Ok(format!("{}-{} {}", keys.get(&task.project_id).map(String::as_str).unwrap_or("?"), task.number, task.title))
+}
+
+fn get_calendar(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = match args.text("project").filter(|p| !p.trim().is_empty()) {
+        Some(key) => Some(project_by_key(store, &key)?),
+        None => None,
+    };
+    let today = crate::markdown::today_utc();
+    let month =
+        args.text("month").map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or(today[..7].to_string());
+    let include_done = args.0.get("include_done").and_then(Value::as_bool).unwrap_or(true);
+    let calendar =
+        store.calendar(project.as_ref().map(|p| p.id.clone()).unwrap_or_default(), month, today, include_done)?;
+    let keys = store.keys_by_project()?;
+    let list = |tasks: &[TaskItem]| tasks.iter().map(|t| brief(t, &keys)).collect::<Vec<_>>();
+    let days: Vec<Value> = calendar
+        .days
+        .iter()
+        .filter(|d| d.in_month && !d.tasks.is_empty())
+        .map(|d| json!({ "day": d.day, "tasks": list(&d.tasks) }))
+        .collect();
+    Ok(json!({
+        "month": calendar.month,
+        "title": calendar.title,
+        "project": project.map(|p| p.key),
+        "days": days,
+        "tbd": list(&calendar.tbd),
+        "undated": list(&calendar.undated),
+    }))
+}
+
+fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (_, task) = find_task(store, &args.required("id")?)?;
+    let stopped = store.running_timer()?.filter(|e| e.task_id != task.id);
+    let mut entry = store.start_timer(task.id.clone())?;
+    if let Some(note) = args.text("note").filter(|n| !n.trim().is_empty()) {
+        entry = store.save_time_entry(TimeEntry { note, ..entry })?;
+    }
+    let now = now_millis();
+    let mut value = json!({ "started": entry_json(&entry, Some(task_name(store, &task.id)?), 0, now) });
+    if let Some(stopped) = stopped {
+        let stopped = store.task_time_entries(stopped.task_id.clone())?.into_iter().find(|e| e.id == stopped.id);
+        if let Some(stopped) = stopped {
+            value["stopped"] = entry_json(&stopped, Some(task_name(store, &stopped.task_id)?), 0, now);
+        }
+    }
+    Ok(value)
+}
+
+fn stop_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let Some(mut entry) = store.stop_timer()? else {
+        return Ok(json!({ "stopped": null, "message": "No timer was running." }));
+    };
+    if let Some(note) = args.text("note").filter(|n| !n.trim().is_empty()) {
+        entry = store.save_time_entry(TimeEntry { note, ..entry })?;
+    }
+    Ok(json!({ "stopped": entry_json(&entry, Some(task_name(store, &entry.task_id)?), 0, now_millis()) }))
+}
+
+fn log_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (_, task) = find_task(store, &args.required("id")?)?;
+    let offset = offset_arg(args)?;
+    let now = now_millis();
+    let today = crate::markdown::day(now, offset);
+    let day = args.text("day").map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).unwrap_or(today.clone());
+    let text = |key: &str| args.text(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let (started_at, ended_at) = match (text("duration"), text("start"), text("end")) {
+        (Some(duration), start, None) => {
+            let minutes = parse_minutes(&duration)?;
+            if minutes <= 0 {
+                return Err(CoreError::invalid("Log at least a minute."));
+            }
+            let start = match start {
+                Some(start) => time_on(&day, &start, offset)?,
+                None if day == today => now - minutes * 60_000,
+                None => time_on(&day, "09:00", offset)?,
+            };
+            (start, start + minutes * 60_000)
+        }
+        (None, Some(start), Some(end)) => {
+            let start = time_on(&day, &start, offset)?;
+            let mut end = time_on(&day, &end, offset)?;
+            if end < start {
+                end += 86_400_000; // past midnight
+            }
+            (start, end)
+        }
+        _ => {
+            return Err(CoreError::invalid(
+                "Give a duration (like 1h 30m), or a start and an end (like 09:00 and 10:30).",
+            ));
+        }
+    };
+    let entry = store.save_time_entry(TimeEntry {
+        id: String::new(),
+        task_id: task.id.clone(),
+        started_at,
+        ended_at: Some(ended_at),
+        note: args.text("note").unwrap_or_default(),
+    })?;
+    let total: i64 = store.task_time_entries(task.id.clone())?.iter().map(|e| e.minutes(now)).sum();
+    Ok(json!({
+        "logged": entry_json(&entry, Some(task_name(store, &task.id)?), offset, now),
+        "time_spent": format_minutes(total),
+        "estimate": task.estimate_minutes.map(format_minutes),
+    }))
+}
+
+/// `from` and `to`, or a named `range`, for time lists and timesheets.
+fn time_range(args: &Args, offset: i32) -> Result<(String, String), CoreError> {
+    let text = |key: &str| args.text(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    match text("range") {
+        Some(range) => crate::time::range_days(&range, &crate::markdown::day(now_millis(), offset)),
+        None => Ok((text("from").unwrap_or_default(), text("to").unwrap_or_default())),
+    }
+}
+
+fn list_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let offset = offset_arg(args)?;
+    let now = now_millis();
+    let (from, to) = time_range(args, offset)?;
+    let in_range = |e: &TimeEntry| {
+        let day = crate::markdown::day(e.started_at, offset);
+        (from.is_empty() || day >= from) && (to.is_empty() || day <= to)
+    };
+    let entries: Vec<TimeEntry> = match (args.text("id").filter(|i| !i.trim().is_empty()), args.text("project")) {
+        (Some(id), _) => store.task_time_entries(find_task(store, &id)?.1.id)?,
+        (None, Some(key)) if !key.trim().is_empty() => store.time_entries(project_by_key(store, &key)?.id)?,
+        _ => return Err(CoreError::invalid("Give a work item id or a project.")),
+    };
+    let entries: Vec<&TimeEntry> = entries.iter().filter(|e| in_range(e)).collect();
+    let mut names = std::collections::HashMap::new();
+    let mut listed = vec![];
+    for entry in &entries {
+        if !names.contains_key(&entry.task_id) {
+            names.insert(entry.task_id.clone(), task_name(store, &entry.task_id)?);
+        }
+        listed.push(entry_json(entry, names.get(&entry.task_id).cloned(), offset, now));
+    }
+    let total: i64 = entries.iter().map(|e| e.minutes(now)).sum();
+    Ok(json!({ "from": from, "to": to, "total": format_minutes(total), "minutes": total, "entries": listed }))
+}
+
+fn export_timesheet(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let offset = offset_arg(args)?;
+    let (from, to) = time_range(args, offset)?;
+    let word = |key: &str| args.text(key).map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+    let group_by = match word("group_by").as_deref() {
+        None | Some("task") | Some("tasks") | Some("work_item") => TimesheetGroup::Task,
+        Some("module") | Some("modules") => TimesheetGroup::Module,
+        Some(other) => return Err(CoreError::invalid(format!("No grouping '{other}'. Use task or module."))),
+    };
+    let format = match word("format").as_deref() {
+        None | Some("markdown") | Some("md") => TimesheetFormat::Markdown,
+        Some("csv") => TimesheetFormat::Csv,
+        Some(other) => return Err(CoreError::invalid(format!("No format '{other}'. Use markdown or csv."))),
+    };
+    let module_ids = match args.list("modules") {
+        Some(names) => {
+            let context = Context::load(store, project.clone())?;
+            names
+                .iter()
+                .map(|name| {
+                    if name.trim().eq_ignore_ascii_case("no module") {
+                        Ok("none".to_string())
+                    } else {
+                        context.module_id(name).map(|id| id.unwrap_or_else(|| "none".into()))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        None => vec![],
+    };
+    let options =
+        TimesheetOptions { from, to, group_by, format, utc_offset_minutes: offset, module_ids, ..Default::default() };
+    let text = store.timesheet(project.id.clone(), options)?;
+    Ok(
+        json!({ "project": project.key, "format": if format == TimesheetFormat::Csv { "csv" } else { "markdown" }, "markdown": text }),
+    )
+}
+
 fn parse_priority(text: &str) -> Result<Priority, CoreError> {
     let text = text.trim().to_lowercase();
     let text = if text == "no priority" || text.is_empty() { "none".to_string() } else { text };
@@ -600,6 +958,13 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let mut value = context.task_json(&task, true);
+    let entries = store.task_time_entries(task.id.clone())?;
+    if !entries.is_empty() {
+        let now = now_millis();
+        let total: i64 = entries.iter().map(|e| e.minutes(now)).sum();
+        value["time_spent"] = json!(format_minutes(total));
+        value["time"] = json!(entries.iter().map(|e| entry_json(e, None, 0, now)).collect::<Vec<_>>());
+    }
     value["history"] = json!(
         store
             .task_history(task.id.clone())?
@@ -635,6 +1000,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
     let due = crate::model::normalized_due(args.text("due"))?;
+    let estimate = estimate_arg(args)?;
 
     let created = store.create_task(lane.id.clone(), args.required("title")?, args.flag("top"))?;
     let task = TaskItem {
@@ -643,6 +1009,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         kind: kind.unwrap_or(created.kind),
         due_date: due,
         module_id: module,
+        estimate_minutes: estimate.flatten(),
         ..created.clone()
     };
     let mut task = if task != created { store.update_task(task)? } else { task };
@@ -675,6 +1042,9 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
+    }
+    if let Some(estimate) = estimate_arg(args)? {
+        task.estimate_minutes = estimate;
     }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
@@ -989,7 +1359,11 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                         "detail" => "details".to_string(),
                         _ => key,
                     };
-                    let key = if key == "module" && command == "markdown" { "modules".to_string() } else { key };
+                    let key = if key == "module" && (command == "markdown" || command == "timesheet") {
+                        "modules".to_string()
+                    } else {
+                        key
+                    };
                     if key.ends_with("labels") || key == "details" || key == "modules" {
                         let list = options.entry(key).or_insert_with(|| json!([]));
                         if let Some(items) = list.as_array_mut() {
@@ -1115,6 +1489,55 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 options.insert("day".into(), json!(day));
             }
             "weekly_review"
+        }
+        "calendar" => {
+            if let Some(first) = positional.first() {
+                // `calendar WEB 2026-12`, `calendar 2026-12`, or `calendar WEB`.
+                if first.len() == 7 && first.as_bytes()[4] == b'-' {
+                    options.insert("month".into(), json!(first));
+                } else {
+                    options.insert("project".into(), json!(first));
+                    if let Some(month) = positional.get(1) {
+                        options.insert("month".into(), json!(month));
+                    }
+                }
+            }
+            if options.remove("all").is_some() {
+                options.insert("include_done".into(), json!(true));
+            }
+            "get_calendar"
+        }
+        "start" => {
+            need(1, "start <ID> [--note …]")?;
+            options.insert("id".into(), json!(positional[0]));
+            "start_timer"
+        }
+        "stop" => "stop_timer",
+        "log" => {
+            need(1, "log <ID> <DURATION> [--day D] [--start HH:MM] [--end HH:MM] [--note …] [--utc-offset -05:00]")?;
+            options.insert("id".into(), json!(positional[0]));
+            if positional.len() > 1 {
+                options.insert("duration".into(), json!(positional[1..].join(" ")));
+            }
+            "log_time"
+        }
+        "time" => {
+            need(1, "time <ID or PROJECT> [--from D] [--to D] [--range this_week|…]")?;
+            let key = if positional[0].rsplit_once('-').is_some_and(|(_, n)| n.parse::<i64>().is_ok()) {
+                "id"
+            } else {
+                "project"
+            };
+            options.insert(key.into(), json!(positional[0]));
+            "list_time"
+        }
+        "timesheet" => {
+            need(
+                1,
+                "timesheet <PROJECT> [--from D] [--to D] [--range this_week|…] [--group-by task|module] [--format markdown|csv] [--module M]… [--out FILE]",
+            )?;
+            options.insert("project".into(), json!(positional[0]));
+            "export_timesheet"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -1562,6 +1985,12 @@ mod tests {
                 "get_today",
                 "plan_today",
                 "weekly_review",
+                "get_calendar",
+                "start_timer",
+                "stop_timer",
+                "log_time",
+                "list_time",
+                "export_timesheet",
                 "archive_task",
                 "restore_task"
             ]
@@ -1592,5 +2021,99 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_track_time_and_read_the_calendar() {
+        let store = store();
+        run(
+            &store,
+            "create_task",
+            json!({ "project": "WEB", "title": "Header", "estimate": "4h", "module": "Launch", "due": "2026-12-10" }),
+        )
+        .unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Footer", "due": "TBD" })).unwrap();
+        let shown = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(shown["estimate"], "4h");
+        let edited = run(&store, "update_task", json!({ "id": "WEB-1", "estimate": "2h 30m" })).unwrap();
+        assert_eq!(edited["estimate"], "2h 30m");
+
+        let started = run(&store, "start_timer", json!({ "id": "WEB-1", "note": "Layout" })).unwrap();
+        assert_eq!(started["started"]["task"], "WEB-1 Header");
+        assert_eq!(started["started"]["running"], true);
+        let switched = run(&store, "start_timer", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(switched["stopped"]["task"], "WEB-1 Header");
+        let stopped = run(&store, "stop_timer", json!({})).unwrap();
+        assert_eq!(stopped["stopped"]["task"], "WEB-2 Footer");
+        assert!(run(&store, "stop_timer", json!({})).unwrap()["stopped"].is_null());
+
+        let logged = run(
+            &store,
+            "log_time",
+            json!({ "id": "WEB-1", "day": "2026-12-07", "start": "09:00", "end": "10:30", "utc_offset": "-05:00", "note": "Review" }),
+        )
+        .unwrap();
+        assert_eq!(logged["logged"]["start"], "09:00");
+        assert_eq!(logged["logged"]["end"], "10:30");
+        assert_eq!(logged["logged"]["length"], "1h 30m");
+        assert_eq!(logged["estimate"], "2h 30m");
+        run(&store, "log_time", json!({ "id": "WEB-1", "day": "2026-12-08", "duration": "45m", "start": "13:00" }))
+            .unwrap();
+        assert!(run(&store, "log_time", json!({ "id": "WEB-1" })).is_err());
+        assert!(run(&store, "log_time", json!({ "id": "WEB-1", "duration": "soon" })).is_err());
+        assert!(run(&store, "log_time", json!({ "id": "WEB-1", "duration": "1h", "utc_offset": "+25:00" })).is_err());
+
+        let listed =
+            run(&store, "list_time", json!({ "project": "WEB", "from": "2026-12-07", "to": "2026-12-08" })).unwrap();
+        assert_eq!(listed["total"], "2h 15m");
+        // 09:00 in New York is 14:00 UTC.
+        assert_eq!(listed["entries"][0]["start"], "14:00");
+        assert_eq!(listed["entries"][1]["day"], "2026-12-08");
+
+        let sheet = run(&store, "export_timesheet", json!({ "project": "WEB", "from": "2026-12-07", "to": "2026-12-08", "group_by": "module", "utc_offset": "-05:00" })).unwrap();
+        let text = sheet["markdown"].as_str().unwrap();
+        assert!(text.contains("## Launch · 2h 15m"), "{text}");
+        assert!(text.contains("| Mon Dec 7 | WEB-1 Header | 09:00 | 10:30 | 1h 30m | Review |"), "{text}");
+        let csv =
+            run(&store, "export_timesheet", json!({ "project": "WEB", "format": "csv", "modules": ["No module"] }))
+                .unwrap();
+        assert!(csv["markdown"].as_str().unwrap().starts_with("Group,Day,"));
+        assert!(!csv["markdown"].as_str().unwrap().contains("Header"));
+        assert!(run(&store, "export_timesheet", json!({ "project": "WEB", "group_by": "day" })).is_err());
+
+        let calendar = run(&store, "get_calendar", json!({ "project": "WEB", "month": "2026-12" })).unwrap();
+        assert_eq!(calendar["title"], "December 2026");
+        assert_eq!(calendar["days"][0]["day"], "2026-12-10");
+        assert_eq!(calendar["days"][0]["tasks"][0]["id"], "WEB-1");
+        assert_eq!(calendar["tbd"][0]["id"], "WEB-2");
+        let shown = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert!(shown["time"].as_array().unwrap().len() >= 3);
+    }
+
+    #[test]
+    fn time_and_calendar_commands_parse() {
+        let parse = |line: &str| match parse_command(&line.split(' ').map(str::to_string).collect::<Vec<_>>()).unwrap()
+        {
+            Command::Tool(tool, args) => (tool, args),
+            _ => panic!("not a tool"),
+        };
+        assert_eq!(
+            parse("log WEB-12 1h 30m --note Draft"),
+            ("log_time", json!({ "id": "WEB-12", "duration": "1h 30m", "note": "Draft" }))
+        );
+        assert_eq!(parse("start WEB-12"), ("start_timer", json!({ "id": "WEB-12" })));
+        assert_eq!(parse("stop"), ("stop_timer", json!({})));
+        assert_eq!(parse("time WEB-12").1, json!({ "id": "WEB-12" }));
+        assert_eq!(parse("time WEB --range this_week").1, json!({ "project": "WEB", "range": "this_week" }));
+        assert_eq!(
+            parse("timesheet WEB --from 2026-12-01 --to 2026-12-31 --module Launch --format csv"),
+            (
+                "export_timesheet",
+                json!({ "project": "WEB", "from": "2026-12-01", "to": "2026-12-31", "modules": ["Launch"], "format": "csv" })
+            )
+        );
+        assert_eq!(parse("calendar 2026-12").1, json!({ "month": "2026-12" }));
+        assert_eq!(parse("calendar WEB 2026-12").1, json!({ "project": "WEB", "month": "2026-12" }));
+        assert_eq!(parse("edit WEB-1 --estimate 4h").1, json!({ "id": "WEB-1", "estimate": "4h" }));
     }
 }
