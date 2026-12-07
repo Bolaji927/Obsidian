@@ -3052,9 +3052,15 @@ function shortcutsHTML() {
       <button class="btn small sc-keys ${rec ? 'on-tint' : ''}" data-act="sc-record" data-id="${s.id}">${rec ? 'Press keys…' : esc(keysText(s.id)) || 'None'}</button></div>`;
   }).join('');
   const fixed = FIXED_SHORTCUTS.map(([label, keys]) => `<div class="formline sc-row"><span class="k">${label}</span><span class="sc-fixed">${esc(keys.split(' ').map((k) => (k.includes('+') ? showKeys(k) : k)).join(' '))}</span></div>`).join('');
-  return `<div class="settings-title desktop-only">Keyboard shortcuts</div>
-    <div class="settings-group desktop-only">
-      <div class="formline"><span class="k sc-hint">${view.recording ? 'Press the new keys. Escape cancels, Backspace leaves the action without a shortcut.' : 'Click a shortcut to change it. Keys another action used move to the new one.'}</span>
+  // On a phone they matter only with a keyboard connected, so the list waits behind a button.
+  if (phone() && !view.showShortcuts) {
+    return `<div class="settings-title">Keyboard shortcuts</div>
+      <div class="settings-group"><div class="formline"><span class="k sc-hint">For a keyboard connected to this device.</span>
+        <button class="btn small" data-act="sc-show">${ic('command', 's13')}Show</button></div></div>`;
+  }
+  return `<div class="settings-title">Keyboard shortcuts</div>
+    <div class="settings-group">
+      <div class="formline"><span class="k sc-hint">${view.recording ? 'Press the new keys. Escape cancels, Backspace leaves the action without a shortcut.' : `${phone() ? 'Tap' : 'Click'} a shortcut, then press the new keys. Keys another action used move to the new one.`}</span>
         <button class="btn small" data-act="sc-reset-all">${ic('undo-2', 's13')}Restore defaults</button></div>
       ${rows}<div class="sc-group">Fixed</div>${fixed}
     </div>`;
@@ -3062,6 +3068,7 @@ function shortcutsHTML() {
 Object.assign(A, {
   'sc-record': (el) => { view.recording = view.recording === el.dataset.id ? null : el.dataset.id; render(); },
   'sc-reset': (el) => resetShortcut(el.dataset.id),
+  'sc-show': () => { view.showShortcuts = true; render(); },
   'sc-reset-all': () => { settings.shortcuts = {}; view.recording = null; saveSettings(); render(); toast('All shortcuts are back to their defaults.'); },
 });
 

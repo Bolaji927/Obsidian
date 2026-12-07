@@ -640,3 +640,27 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
 .settings-group .sc-row { min-height: 30px; padding: 3px 0; }
 .sc-keys { min-width: 64px; justify-content: center; font-variant-numeric: tabular-nums; }
 .sc-fixed { color: var(--text-3); font-size: 12px; padding-right: 4px; }
+
+/* Phones: the page never grows wider than the screen, and everything you tap is at least about 34 px. */
+@media (max-width: 760px) {
+  #app, #app.no-sidebar { grid-template-columns: minmax(0, 1fr); }
+  #page, #topbar { min-width: 0; }
+  .btn { height: 36px; padding: 0 14px; }
+  .btn.round { width: 36px; padding: 0; }
+  .btn.small { height: 34px; padding: 0 12px; font-size: 13px; }
+  .btn.round.small { width: 34px; padding: 0; }
+  .seg { flex-wrap: wrap; max-width: 100%; border-radius: 18px; }
+  .seg button { height: 32px; padding: 0 12px; }
+  .settings-group .formline { flex-wrap: wrap; row-gap: 6px; }
+  .switch { width: 46px; height: 28px; border-radius: 14px; }
+  .switch::after { width: 24px; height: 24px; }
+  .switch:checked::after { transform: translateX(18px); }
+  .tcheck { width: 36px; height: 36px; }
+  .today-row .open { min-height: 40px; }
+  .lane-head { padding: 6px 4px 4px 12px; }
+  .side-search kbd { display: none; }
+  .sc-row .sc-keys { min-width: 72px; }
+  .formline > .sc-hint { flex-basis: 100%; }
+  input[type=checkbox]:not(.switch) { width: 20px; height: 20px; }
+  label.check { min-height: 36px; }
+}
