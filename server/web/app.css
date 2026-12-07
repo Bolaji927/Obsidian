@@ -664,3 +664,12 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
   input[type=checkbox]:not(.switch) { width: 20px; height: 20px; }
   label.check { min-height: 36px; }
 }
+
+/* The sidebar hidden on a computer: a button at the page's top left brings it back, and the page's
+   heading makes room for it. */
+#peek { display: none; }
+@media (min-width: 761px) {
+  #app.no-sidebar #peek { display: inline-flex; position: absolute; z-index: 5; left: calc(var(--frame) + 12px); top: calc(var(--frame) + 12px); color: var(--text-2); }
+  #app.no-sidebar .page-head { padding-left: 52px; }
+  #app.no-sidebar #page > .content:first-child > .home { padding-top: 56px; }
+}

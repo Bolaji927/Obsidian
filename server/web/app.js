@@ -346,6 +346,9 @@ function render() {
   if (drag) { renderLater = true; return; }
   const app = document.getElementById('app');
   app.classList.toggle('no-sidebar', !settings.sidebarVisible);
+  // With the sidebar hidden, a button at the page's top left brings it back.
+  const peek = document.getElementById('peek');
+  if (peek) peek.title = `Show sidebar${keysText('sidebar') ? ` (${keysText('sidebar')})` : ''}`;
   app.classList.toggle('panel-open', !!view.task);
   app.classList.toggle('drawer', view.drawer);
   applyTheme(project());
