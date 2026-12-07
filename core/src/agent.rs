@@ -2204,30 +2204,30 @@ mod tests {
         let logged = run(
             &store,
             "log_time",
-            json!({ "id": "WEB-1", "day": "2026-12-07", "start": "09:00", "end": "10:30", "utc_offset": "-05:00", "note": "Review" }),
+            json!({ "id": "WEB-1", "day": "2026-11-02", "start": "09:00", "end": "10:30", "utc_offset": "-05:00", "note": "Review" }),
         )
         .unwrap();
         assert_eq!(logged["logged"]["start"], "09:00");
         assert_eq!(logged["logged"]["end"], "10:30");
         assert_eq!(logged["logged"]["length"], "1h 30m");
         assert_eq!(logged["estimate"], "2h 30m");
-        run(&store, "log_time", json!({ "id": "WEB-1", "day": "2026-12-08", "duration": "45m", "start": "13:00" }))
+        run(&store, "log_time", json!({ "id": "WEB-1", "day": "2026-11-03", "duration": "45m", "start": "13:00" }))
             .unwrap();
         assert!(run(&store, "log_time", json!({ "id": "WEB-1" })).is_err());
         assert!(run(&store, "log_time", json!({ "id": "WEB-1", "duration": "soon" })).is_err());
         assert!(run(&store, "log_time", json!({ "id": "WEB-1", "duration": "1h", "utc_offset": "+25:00" })).is_err());
 
         let listed =
-            run(&store, "list_time", json!({ "project": "WEB", "from": "2026-12-07", "to": "2026-12-08" })).unwrap();
+            run(&store, "list_time", json!({ "project": "WEB", "from": "2026-11-02", "to": "2026-11-03" })).unwrap();
         assert_eq!(listed["total"], "2h 15m");
         // 09:00 in New York is 14:00 UTC.
         assert_eq!(listed["entries"][0]["start"], "14:00");
-        assert_eq!(listed["entries"][1]["day"], "2026-12-08");
+        assert_eq!(listed["entries"][1]["day"], "2026-11-03");
 
-        let sheet = run(&store, "export_timesheet", json!({ "project": "WEB", "from": "2026-12-07", "to": "2026-12-08", "group_by": "module", "utc_offset": "-05:00" })).unwrap();
+        let sheet = run(&store, "export_timesheet", json!({ "project": "WEB", "from": "2026-11-02", "to": "2026-11-03", "group_by": "module", "utc_offset": "-05:00" })).unwrap();
         let text = sheet["markdown"].as_str().unwrap();
         assert!(text.contains("## Launch · 2h 15m"), "{text}");
-        assert!(text.contains("| Mon Dec 7 | WEB-1 Header | 09:00 | 10:30 | 1h 30m | Review |"), "{text}");
+        assert!(text.contains("| Mon Nov 2 | WEB-1 Header | 09:00 | 10:30 | 1h 30m | Review |"), "{text}");
         let csv =
             run(&store, "export_timesheet", json!({ "project": "WEB", "format": "csv", "modules": ["No module"] }))
                 .unwrap();
