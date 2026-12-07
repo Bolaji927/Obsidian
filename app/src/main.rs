@@ -409,9 +409,13 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         s.toggle_label(&ui, &id, &label);
     });
     on!(on_set_due, |s, ui, id: SharedString, year: i32, month: i32, day: i32| {
-        if let Some(date) = chrono::NaiveDate::from_ymd_opt(year, month as u32, day as u32) {
-            let day = dates::string(date);
-            s.edit_task(&ui, &id, |t| t.due_date = Some(day));
+        // Years before 1900 come from a picker that opened on no date; they're never meant.
+        match chrono::NaiveDate::from_ymd_opt(year, month as u32, day as u32).filter(|_| year >= 1900) {
+            Some(date) => {
+                let day = dates::string(date);
+                s.edit_task(&ui, &id, |t| t.due_date = Some(day));
+            }
+            None => State::toast(&ui, "Pick a date in the date picker, like today's."),
         }
     });
     on!(on_set_due_tbd, |s, ui, id: SharedString| {

@@ -1007,9 +1007,10 @@ impl State {
             lane_name: lane.map(|l| l.name.as_str()).unwrap_or(task.status_label()).into(),
             due: task.due_date.clone().unwrap_or_default().into(),
             due_label: task.due_date.as_deref().map(dates::long_label).unwrap_or_default().into(),
-            due_year: due.map_or(0, |d| d.year()),
-            due_month: due.map_or(0, |d| d.month() as i32),
-            due_day: due.map_or(0, |d| d.day() as i32),
+            // The date picker opens on these: the due date, or today when there is none (or it's TBD).
+            due_year: due.unwrap_or_else(dates::today).year(),
+            due_month: due.unwrap_or_else(dates::today).month() as i32,
+            due_day: due.unwrap_or_else(dates::today).day() as i32,
             module_id: task.module_id.clone().unwrap_or_default().into(),
             module_name: module.map(|m| m.name.as_str()).unwrap_or("").into(),
             labels: model(

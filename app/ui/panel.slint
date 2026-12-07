@@ -240,7 +240,8 @@ export component TaskPanel inherits Rectangle {
 
     date-picker := DatePickerPopup {
         title: "Due date";
-        date: App.task.due != "" ? { year: App.task.due-year, month: App.task.due-month, day: App.task.due-day } : { year: 0, month: 0, day: 0 };
+        // Today when the work item has no date yet.
+        date: { year: App.task.due-year, month: App.task.due-month, day: App.task.due-day };
         accepted(date) => {
             Api.set-due(App.task.id, date.year, date.month, date.day);
             self.close();

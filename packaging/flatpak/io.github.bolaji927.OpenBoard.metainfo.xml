@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.1" date="2026-12-07">
+      <description>
+        <p>The due date picker opens on today when a work item has no date yet, instead of an empty month.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-06">
       <description>
         <p>A calendar of due dates, per project and across all projects: drag a work item to a day, or to the TBD and no-date lists. Time tracking with one running timer, a time log, and estimates, with totals on cards. A timesheet per project for any date range, grouped by work item or module, as Markdown or CSV. Export a calendar month as a printable PDF or PNG, a Markdown grid, or an agenda.</p>
