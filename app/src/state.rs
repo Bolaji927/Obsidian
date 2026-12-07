@@ -16,7 +16,7 @@ use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
     App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, MarkdownChoice, MarkdownPick,
-    MarkdownPresetItem, ModuleItem, PinItem, ProjectItem, SearchHit, TaskDetail, TemplateItem, Theme,
+    MarkdownPresetItem, ModuleItem, PinItem, ProjectItem, SearchHit, ShortcutRow, TaskDetail, TemplateItem, Theme,
 };
 use crate::{dates, icons};
 
@@ -1129,6 +1129,35 @@ impl State {
 
     // MARK: Actions
 
+    /// The rows of Settings › Shortcuts.
+    pub fn show_shortcuts(ui: &MainWindow, changed: &std::collections::HashMap<String, Vec<String>>) {
+        use crate::shortcuts;
+        let mut rows = Vec::new();
+        let mut group = "";
+        for action in shortcuts::ACTIONS {
+            rows.push(ShortcutRow {
+                id: action.id.into(),
+                label: action.label.into(),
+                group: action.group.into(),
+                keys: shortcuts::display(&shortcuts::bindings(changed, action.id)).into(),
+                changed: changed.contains_key(action.id),
+                first: action.group != group,
+            });
+            group = action.group;
+        }
+        for (i, (label, keys)) in shortcuts::FIXED.iter().enumerate() {
+            rows.push(ShortcutRow {
+                id: "".into(),
+                label: (*label).into(),
+                group: "Fixed".into(),
+                keys: (*keys).into(),
+                changed: false,
+                first: i == 0,
+            });
+        }
+        ui.global::<App>().set_shortcuts(model(rows));
+    }
+
     pub fn toast(ui: &MainWindow, message: impl Into<String>) {
         ui.global::<App>().set_toast(message.into().into());
     }
@@ -1680,7 +1709,7 @@ impl State {
             ("new-task", "New work item", crate::ui_icon(ui, "square-pen")),
             ("new-project", "New project", crate::ui_icon(ui, "plus")),
             ("home", "Go to Home", crate::ui_icon(ui, "house")),
-            ("calendar", "Calendar, all projects (Ctrl L)", crate::ui_icon(ui, "calendar")),
+            ("calendar", "Calendar, all projects", crate::ui_icon(ui, "calendar")),
             ("timesheet", "Project timesheet", crate::ui_icon(ui, "clock")),
             ("layout", "Switch Kanban and List", crate::ui_icon(ui, "columns-3")),
             ("theme", "Edit project theme", crate::ui_icon(ui, "palette")),

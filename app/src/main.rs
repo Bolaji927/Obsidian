@@ -15,6 +15,7 @@ mod planner;
 mod print;
 mod proxy;
 mod settings;
+mod shortcuts;
 mod state;
 mod today;
 mod undo;
@@ -799,6 +800,8 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         slint::Color::from_rgb_f32(r, g, bl)
     });
 
+    wire_shortcuts(ui, state);
+
     // Remember whether the sidebar was hidden.
     {
         let state = state.clone();
@@ -816,6 +819,98 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
             }
         });
     }
+}
+
+/// A change to the changed shortcuts, returning a message to show.
+type ShortcutChange<'a> = dyn Fn(&mut std::collections::HashMap<String, Vec<String>>) -> Option<String> + 'a;
+
+/// Keyboard shortcuts. The key-press lookup and the hints read a copy of the changed shortcuts, not
+/// the state, so they work while the state is busy.
+fn wire_shortcuts(ui: &MainWindow, state: &Rc<RefCell<State>>) {
+    let api = ui.global::<Api>();
+    let changed = Rc::new(RefCell::new(state.borrow().settings.shortcuts.clone()));
+    State::show_shortcuts(ui, &changed.borrow());
+    {
+        let changed = changed.clone();
+        api.on_shortcut(move |text, control, alt, shift| {
+            shortcuts::action_for(&changed.borrow(), &text, control, alt, shift).unwrap_or("").into()
+        });
+    }
+    {
+        let changed = changed.clone();
+        api.on_keys_for(move |id, _| shortcuts::display(&shortcuts::bindings(&changed.borrow(), &id)).into());
+    }
+    // Saves a change: in the settings file, the copy, and the Settings rows.
+    let save = {
+        let state = state.clone();
+        let changed = changed.clone();
+        let weak = ui.as_weak();
+        Rc::new(move |change: &ShortcutChange<'_>| {
+            let Some(ui) = weak.upgrade() else { return };
+            let message = change(&mut changed.borrow_mut());
+            if let Ok(mut state) = state.try_borrow_mut() {
+                state.settings.shortcuts = changed.borrow().clone();
+                state.settings.save();
+            }
+            let app = ui.global::<App>();
+            app.set_recording_shortcut("".into());
+            app.set_shortcut_version(app.get_shortcut_version() + 1);
+            State::show_shortcuts(&ui, &changed.borrow());
+            if let Some(message) = message {
+                State::toast(&ui, message);
+            }
+        })
+    };
+    {
+        let save = save.clone();
+        let weak = ui.as_weak();
+        api.on_record_shortcut(move |id, text, control, alt, shift| {
+            let refused = std::cell::Cell::new(false);
+            save(&|map| match shortcuts::record(map, &id, &text, control, alt, shift) {
+                shortcuts::Recorded::Set { binding, taken_from: Some(other) } => Some(format!(
+                    "{} moved from {} to {}.",
+                    shortcuts::show(&binding),
+                    shortcuts::find(other).map_or(other, |a| a.label),
+                    shortcuts::find(&id).map_or("", |a| a.label)
+                )),
+                shortcuts::Recorded::Set { .. } => None,
+                shortcuts::Recorded::Refused(why) => {
+                    refused.set(true);
+                    Some(why)
+                }
+            });
+            // A refused key keeps the row waiting for another.
+            if refused.get()
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.global::<App>().set_recording_shortcut(id.clone());
+            }
+        });
+    }
+    {
+        let save = save.clone();
+        api.on_clear_shortcut(move |id| {
+            save(&|map| {
+                shortcuts::set(map, &id, Vec::new());
+                None
+            })
+        });
+    }
+    {
+        let save = save.clone();
+        api.on_reset_shortcut(move |id| {
+            save(&|map| {
+                shortcuts::reset(map, &id);
+                None
+            })
+        });
+    }
+    api.on_reset_shortcuts(move || {
+        save(&|map| {
+            map.clear();
+            Some("All shortcuts are back to their defaults.".into())
+        })
+    });
 }
 
 fn hsb_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {

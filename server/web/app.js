@@ -47,6 +47,7 @@ let PROJECT_ICONS = {}; // SF Symbol name -> Lucide icon, from the server.
 /* ================= Settings and view (per device) ================= */
 
 const DEFAULTS = {
+  shortcuts: {},
   appearance: 'system', accent: 'blue', cardDensity: 'comfortable', showTaskID: true, showPriority: true,
   showDueDate: true, showLabels: true, showModule: true, workLayout: 'board', newTaskPosition: 'top',
   confirmDeletes: true, themeTint: 'all', cardStyle: 'glass', pageFrame: true, sidebarVisible: true, folded: {},
@@ -399,8 +400,8 @@ function sidebarHTML() {
   const dots = I.active.map((q) => `<button class="sdot ${q.id === view.project && page !== 'home' && page !== 'calendar-all' ? 'on' : ''}" data-act="space" data-id="${q.id}" title="${esc(q.name)}">${q.id === view.project ? glyph(q) : '<i class="d"></i>'}</button>`).join('');
   return `
     <div class="side-top">
-      <button class="side-search" data-act="search">${ic('search', 's13')}<span>Search</span><kbd>${MOD}K</kbd></button>
-      <button class="btn bare round desktop-only" data-act="toggle-sidebar" title="Hide sidebar (${MOD}\\)" style="color:var(--side-text-2)">${ic('panel-left')}</button>
+      <button class="side-search" data-act="search">${ic('search', 's13')}<span>Search</span><kbd>${esc(shortcutKeys('search').map(showKeys)[0] || '')}</kbd></button>
+      <button class="btn bare round desktop-only" data-act="toggle-sidebar" title="Hide sidebar${keysText('sidebar') ? ` (${esc(keysText('sidebar'))})` : ''}" style="color:var(--side-text-2)">${ic('panel-left')}</button>
     </div>
     <div class="side-scroll" data-scroll="side">${rows.join('')}</div>
     <div class="spacebar">
@@ -802,6 +803,7 @@ const choice = (label, checked, act, extra = {}) => ({ label, checked, act, ...e
 function openOverlay(kind, data = {}) {
   closeMenu();
   overlay = { kind, ...data };
+  view.recording = null;
   if (kind === 'settings') loadReminders();
   view.drawer = false;
   render();
@@ -850,17 +852,17 @@ function commands() {
     view.task && I.task.get(view.task) && { label: isTiming(view.task) ? 'Stop the timer' : `Start a timer on ${ref(I.task.get(view.task))}`, icon: isTiming(view.task) ? 'square' : 'play', sub: '.', run: () => toggleTimer(view.task) },
     !view.task && I.running && { label: 'Stop the timer', icon: 'square', sub: '.', run: () => stopTimer() },
     (view.page === 'calendar' || view.page === 'calendar-all') && { label: 'Export the calendar month', icon: 'download', run: () => openCalendarExport() },
-    { label: 'Undo', icon: 'undo-2', sub: `${MOD}Z`, run: () => undo(false) },
+    { label: 'Undo', icon: 'undo-2', sub: keysText('undo'), run: () => undo(false) },
     p && { label: 'Edit project theme', icon: 'palette', run: () => openTheme() },
     { label: settings.workLayout === 'list' ? 'Show as board' : 'Show as list', icon: settings.workLayout === 'list' ? 'columns-3' : 'list', run: () => { setSetting('workLayout', settings.workLayout === 'list' ? 'board' : 'list'); go('work'); } },
     { label: isDark() ? 'Light appearance' : 'Dark appearance', icon: isDark() ? 'sun' : 'moon', run: () => setSetting('appearance', isDark() ? 'light' : 'dark') },
-    { label: settings.sidebarVisible ? 'Hide sidebar' : 'Show sidebar', icon: 'panel-left', sub: `${MOD}\\`, run: () => setSetting('sidebarVisible', !settings.sidebarVisible) },
+    { label: settings.sidebarVisible ? 'Hide sidebar' : 'Show sidebar', icon: 'panel-left', sub: keysText('sidebar'), run: () => setSetting('sidebarVisible', !settings.sidebarVisible) },
     { label: 'Export everything', icon: 'download', run: () => exportData() },
     p && { label: `Share ${p.name} (read-only link)`, icon: 'link', run: () => openShare(p) },
     p && { label: `Export ${p.name}`, icon: 'download', run: () => exportData(p) },
     p && { label: `Export ${p.name} as Markdown`, icon: 'file-text', run: () => openMarkdown(p) },
     { label: 'Import…', icon: 'upload', run: () => importData() },
-    { label: 'Settings', icon: 'settings', sub: `${MOD},`, run: () => openOverlay('settings') },
+    { label: 'Settings', icon: 'settings', sub: keysText('settings'), run: () => openOverlay('settings') },
   ];
   return list.filter(Boolean);
 }
@@ -1070,6 +1072,7 @@ function settingsHTML() {
         ${toggle('confirmDeletes', 'Ask before deleting')}
       </div>
       ${remindersHTML()}
+      ${shortcutsHTML()}
       <div class="settings-title">Data</div>
       <div class="settings-group">
         <div class="formline"><span class="k">Everything, as JSON</span><button class="btn small" data-act="export">${ic('download', 's13')}Export</button></div>
@@ -1820,7 +1823,7 @@ function taskMenu(anchor, t) {
   openMenu(anchor, [
     { label: pinned ? 'Unpin' : 'Pin to sidebar', icon: pinned ? 'pin-off' : 'pin', act: () => send(pinned ? 'unpin' : 'pin', { kind: 'task', item_id: t.id }) },
     { label: 'Copy id', icon: 'copy', sub: ref(t), act: () => navigator.clipboard?.writeText(ref(t)).then(() => toast(`Copied ${ref(t)}`)) },
-    t.status !== 'done' && { label: 'Mark done', icon: 'circle-check-big', sub: `${MOD}Enter`, act: () => markDone(t.id) },
+    t.status !== 'done' && { label: 'Mark done', icon: 'circle-check-big', sub: keysText('done'), act: () => markDone(t.id) },
     '-',
     { label: 'Archive', icon: 'archive', act: async () => { remember('archive', [t.id]); await api('archive_task', { id: t.id }).catch(() => null); toast(`Archived ${ref(t)} · ${MOD}Z undoes`); view.task = null; load(); } },
     { label: 'Delete…', icon: 'trash-2', danger: true, act: async () => {
@@ -2967,11 +2970,121 @@ async function undo(redo = false) {
 
 /* ---------- Keyboard ---------- */
 
+// Every action with a shortcut, and its keys. Settings › Keyboard shortcuts changes them; the changed
+// ones are kept in settings.shortcuts. A binding reads "Mod+Shift+Z" (Mod is ⌘ on a Mac, else Ctrl).
+const SHORTCUTS = [
+  ['search', 'Search and commands', 'General', ['Mod+K', '/']],
+  ['new-task', 'New work item', 'General', ['N', 'C']],
+  ['undo', 'Undo', 'General', ['Mod+Z']],
+  ['redo', 'Redo', 'General', ['Mod+Y', 'Mod+Shift+Z']],
+  ['settings', 'Settings', 'General', ['Mod+,']],
+  ['home', 'Home', 'Go to', ['Alt+0']],
+  ['today', 'Today', 'Go to', ['T']],
+  ['calendar', 'Calendar', 'Go to', ['L']],
+  ['next-project', 'Next project', 'Go to', ['Alt+Right']],
+  ['previous-project', 'Previous project', 'Go to', ['Alt+Left']],
+  ['timer', 'Start or stop the timer', 'Work item', ['.']],
+  ['plan-today', 'Add to today, or take off', 'Work item', ['D']],
+  ['done', 'Mark done', 'Work item', ['Mod+Enter']],
+  ['next-lane', 'Move to the next lane', 'Work item', [']']],
+  ['previous-lane', 'Move to the previous lane', 'Work item', ['[']],
+  ['sidebar', 'Show or hide the sidebar', 'View', ['Mod+\\']],
+].map(([id, label, group, keys]) => ({ id, label, group, keys }));
+const FIXED_SHORTCUTS = [['Go to project 1 to 9', 'Alt+1 … 9'], ['Close or cancel', 'Escape']];
+const shortcutKeys = (id) => settings.shortcuts?.[id] ?? SHORTCUTS.find((s) => s.id === id)?.keys ?? [];
+const KEY_NAMES = { ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down', ' ': 'Space' };
+// The binding of a key press, or null for a modifier on its own.
+function bindingOf(e) {
+  if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Unidentified'].includes(e.key)) return null;
+  // Letters and digits by their place, so Alt (which types other characters on a Mac) still reads them.
+  const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5)
+    : KEY_NAMES[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  // Shift changes punctuation itself (Shift / is ?), so it counts for letters and named keys only.
+  const shift = e.shiftKey && (/^[A-Z]$/.test(key) || key.length > 1);
+  return [(e.metaKey || e.ctrlKey) && 'Mod', e.altKey && 'Alt', shift && 'Shift', key].filter(Boolean).join('+');
+}
+function shortcutFor(e) {
+  const b = bindingOf(e);
+  return b && SHORTCUTS.find((s) => shortcutKeys(s.id).includes(b))?.id;
+}
+// How a binding reads: ⌘⇧Z on a Mac, Ctrl Shift Z elsewhere.
+function showKeys(binding) {
+  const parts = binding.endsWith('++') ? [...binding.slice(0, -2).split('+'), '+'] : binding.split('+');
+  const names = mac ? { Mod: '⌘', Alt: '⌥', Shift: '⇧', Enter: '↩' } : { Mod: 'Ctrl' };
+  return parts.map((p) => names[p] || p).join(mac ? '' : ' ');
+}
+const keysText = (id) => shortcutKeys(id).map(showKeys).join(' or ');
+function setShortcut(id, keys) {
+  const map = { ...(settings.shortcuts || {}) };
+  const defaults = SHORTCUTS.find((s) => s.id === id).keys;
+  if (keys.join('\n') === defaults.join('\n')) delete map[id]; else map[id] = keys;
+  settings.shortcuts = map;
+}
+// Gives an action new keys; another action that had them gives them up.
+function recordShortcut(id, binding) {
+  if (/^Alt\+[1-9]$/.test(binding)) return toast(`${showKeys(binding)} goes to a project and can't be changed.`, true);
+  if (['Tab', 'Enter', 'Shift+Tab'].includes(binding)) return toast(`${showKeys(binding)} on its own can't be a shortcut.`, true);
+  let moved = '';
+  for (const other of SHORTCUTS) {
+    if (other.id === id) continue;
+    const keys = shortcutKeys(other.id);
+    if (keys.includes(binding)) { setShortcut(other.id, keys.filter((k) => k !== binding)); moved = other.label; }
+  }
+  setShortcut(id, [binding]);
+  view.recording = null; saveSettings(); render();
+  if (moved) toast(`${showKeys(binding)} moved from ${moved} to ${SHORTCUTS.find((s) => s.id === id).label}.`);
+}
+function resetShortcut(id) {
+  setShortcut(id, SHORTCUTS.find((s) => s.id === id).keys);
+  for (const b of shortcutKeys(id)) for (const other of SHORTCUTS) {
+    if (other.id !== id && shortcutKeys(other.id).includes(b)) setShortcut(other.id, shortcutKeys(other.id).filter((k) => k !== b));
+  }
+  saveSettings(); render();
+}
+function shortcutsHTML() {
+  let group = '';
+  const rows = SHORTCUTS.map((s) => {
+    const head = s.group !== group ? `<div class="sc-group">${esc((group = s.group))}</div>` : '';
+    const changed = settings.shortcuts && s.id in settings.shortcuts;
+    const rec = view.recording === s.id;
+    return `${head}<div class="formline sc-row"><span class="k">${esc(s.label)}</span>
+      ${changed ? `<button class="btn bare round small" data-act="sc-reset" data-id="${s.id}" title="Back to the default">${ic('undo-2', 's13')}</button>` : ''}
+      <button class="btn small sc-keys ${rec ? 'on-tint' : ''}" data-act="sc-record" data-id="${s.id}">${rec ? 'Press keys…' : esc(keysText(s.id)) || 'None'}</button></div>`;
+  }).join('');
+  const fixed = FIXED_SHORTCUTS.map(([label, keys]) => `<div class="formline sc-row"><span class="k">${label}</span><span class="sc-fixed">${esc(keys.split(' ').map((k) => (k.includes('+') ? showKeys(k) : k)).join(' '))}</span></div>`).join('');
+  return `<div class="settings-title desktop-only">Keyboard shortcuts</div>
+    <div class="settings-group desktop-only">
+      <div class="formline"><span class="k sc-hint">${view.recording ? 'Press the new keys. Escape cancels, Backspace leaves the action without a shortcut.' : 'Click a shortcut to change it. Keys another action used move to the new one.'}</span>
+        <button class="btn small" data-act="sc-reset-all">${ic('undo-2', 's13')}Restore defaults</button></div>
+      ${rows}<div class="sc-group">Fixed</div>${fixed}
+    </div>`;
+}
+Object.assign(A, {
+  'sc-record': (el) => { view.recording = view.recording === el.dataset.id ? null : el.dataset.id; render(); },
+  'sc-reset': (el) => resetShortcut(el.dataset.id),
+  'sc-reset-all': () => { settings.shortcuts = {}; view.recording = null; saveSettings(); render(); toast('All shortcuts are back to their defaults.'); },
+});
+
+document.addEventListener('keydown', (e) => {
+  // A shortcut being changed in Settings takes the next key press.
+  if (view.recording && overlay?.kind === 'settings') {
+    const b = bindingOf(e);
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    if (b === 'Escape') { view.recording = null; return render(); }
+    if (b === 'Backspace' || b === 'Delete') { setShortcut(view.recording, []); view.recording = null; saveSettings(); return render(); }
+    return recordShortcut(view.recording, b);
+  }
+  view.recording = null;
+}, true);
+
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const t = e.target;
   const inField = typing(t);
-  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay?.kind === 'search' ? closeOverlay() : A.search(); return; }
+  const act = shortcutFor(e);
+  // Shortcuts with ⌘/Ctrl work in fields too; search also closes the search it opened.
+  if (act === 'search' && mod) { e.preventDefault(); overlay?.kind === 'search' ? closeOverlay() : A.search(); return; }
   if (e.key === 'Escape') {
     if (t.dataset?.input === 'today-add' && t.value) { view.todayQuery = ''; t.value = ''; patch($('#today-results'), ''); return; }
     if ($('#menu').innerHTML) return closeMenu();
@@ -2998,32 +3111,29 @@ document.addEventListener('keydown', (e) => {
   if (['log-length', 'log-day', 'log-note'].includes(t.id) && e.key === 'Enter') { e.preventDefault(); return logTime(); }
   if (t.dataset?.input === 'today-add' && e.key === 'Enter') { e.preventDefault(); const id = $('#today-results [data-act="today-plan"]')?.dataset.id; if (id) plan(id); return; }
   if (t.dataset?.input === 'today-add' && e.key === 'Escape') { view.todayQuery = ''; t.value = ''; patch($('#today-results'), ''); return; }
-  if (mod && !inField && !overlay && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) { e.preventDefault(); return undo(e.key.toLowerCase() === 'y' || e.shiftKey); }
-  if (mod && e.key === 'Enter' && view.task) { e.preventDefault(); return markDone(view.task); }
-  if (mod && e.key === '\\') { e.preventDefault(); return A['toggle-sidebar'](); }
-  if (mod && e.key === ',') { e.preventDefault(); return openOverlay('settings'); }
-  if (inField || overlay || mod) return;
-  if (e.altKey && /^Digit\d$/.test(e.code)) {
+  if ((act === 'undo' || act === 'redo') && mod) { if (inField || overlay) return; e.preventDefault(); return undo(act === 'redo'); }
+  if (act === 'done' && mod) { if (view.task) { e.preventDefault(); markDone(view.task); } return; }
+  if (act === 'sidebar' && mod) { e.preventDefault(); return A['toggle-sidebar'](); }
+  if (act === 'settings' && mod) { e.preventDefault(); return openOverlay('settings'); }
+  if (inField || overlay) return;
+  if (!act && e.altKey && !mod && /^Digit[1-9]$/.test(e.code)) {
     e.preventDefault();
-    const n = Number(e.code.slice(5));
-    if (n === 0) return go('home');
-    if (I.active[n - 1]) return openSpace(I.active[n - 1].id);
+    const p = I.active[Number(e.code.slice(5)) - 1];
+    if (p) openSpace(p.id);
     return;
   }
-  if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-    const i = I.active.findIndex((p) => p.id === view.project) + (e.key === 'ArrowRight' ? 1 : -1);
-    if (I.active[i]) openSpace(I.active[i].id);
-    return;
-  }
-  if (e.altKey) return;
-  if (e.key === '/' ) { e.preventDefault(); return A.search(); }
-  if (e.key === 'n' || e.key === 'c') { e.preventDefault(); return newTask(); }
-  if (e.key === 't') { e.preventDefault(); view.todayOffset = 0; return go('today'); }
-  if (e.key === 'd' && view.task) { e.preventDefault(); return toggleToday(view.task); }
-  if (e.key === 'l') { e.preventDefault(); return go('calendar-all'); }
-  if (e.key === '.') { e.preventDefault(); if (view.task && !isTiming(view.task)) return startTimer(view.task); if (I.running) return stopTimer(); return; }
-  if (e.key === ']') return moveSelected(1);
-  if (e.key === '[') return moveSelected(-1);
+  if (!act) return;
+  e.preventDefault();
+  const step = (d) => { const i = I.active.findIndex((p) => p.id === view.project) + d; if (I.active[i]) openSpace(I.active[i].id); };
+  const run = {
+    search: () => A.search(), 'new-task': () => newTask(), undo: () => undo(false), redo: () => undo(true),
+    settings: () => openOverlay('settings'), home: () => go('home'), today: () => { view.todayOffset = 0; go('today'); },
+    calendar: () => go('calendar-all'), 'next-project': () => step(1), 'previous-project': () => step(-1),
+    timer: () => { if (view.task && !isTiming(view.task)) return startTimer(view.task); if (I.running) return stopTimer(); },
+    'plan-today': () => view.task && toggleToday(view.task), done: () => view.task && markDone(view.task),
+    'next-lane': () => moveSelected(1), 'previous-lane': () => moveSelected(-1), sidebar: () => A['toggle-sidebar'](),
+  }[act];
+  return run?.();
 });
 
 /* ================= Dragging cards ================= */

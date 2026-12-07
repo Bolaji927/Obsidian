@@ -349,7 +349,9 @@ Set `OPENBOARD_STORE` to use another data file.
 
 ## Shortcuts
 
-The Mac app's ⌘ shortcuts use Ctrl here.
+The Mac app's ⌘ shortcuts use Ctrl here. These are the defaults: Settings › Shortcuts lists them all and
+changes them (click one, press the new keys; Backspace leaves an action without one), with a button to
+restore the defaults. The web app has the same list under Settings › Keyboard shortcuts, kept per browser.
 
 | Action | Keys |
 | --- | --- |

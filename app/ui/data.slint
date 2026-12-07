@@ -225,6 +225,16 @@ export struct IconChoice {
     icon: image,
 }
 
+// One row of Settings › Shortcuts. A row with an empty id is a fixed shortcut.
+export struct ShortcutRow {
+    id: string,
+    label: string,
+    group: string,
+    keys: string,
+    changed: bool,
+    first: bool,
+}
+
 export global App {
     // Navigation. project-index -1 is Home.
     in-out property <[ProjectItem]> projects;
@@ -353,6 +363,11 @@ export global App {
     in-out property <string> new-task-lane;
     in-out property <bool> new-project-open: false;
     in-out property <bool> settings-open: false;
+    in-out property <[ShortcutRow]> shortcuts;
+    // The action waiting for its new keys in Settings › Shortcuts.
+    in-out property <string> recording-shortcut;
+    // Goes up when a shortcut changes, so hints that show one read it again.
+    in-out property <int> shortcut-version: 0;
     in-out property <bool> theme-open: false;
     in-out property <string> confirm-text;
     in-out property <string> confirm-action;
@@ -549,4 +564,12 @@ export global Api {
 
     // Pure helpers
     pure callback hsb-to-color(float, float, float) -> color;
+    // Keyboard shortcuts: the action for a key press ("" for none), changing them, and how an
+    // action's keys read (the int is App.shortcut-version, so the text updates).
+    callback shortcut(string, bool, bool, bool) -> string;
+    callback record-shortcut(string, string, bool, bool, bool);
+    callback clear-shortcut(string);
+    callback reset-shortcut(string);
+    callback reset-shortcuts();
+    pure callback keys-for(string, int) -> string;
 }

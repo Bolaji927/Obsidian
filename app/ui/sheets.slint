@@ -685,7 +685,7 @@ export component SettingsSheet inherits Rectangle {
         close => { App.settings-open = false; }
 
         Segmented {
-            options: ["Appearance", "Board", "Data", "Sync", "Reminders"];
+            options: ["Appearance", "Board", "Data", "Sync", "Reminders", "Shortcuts"];
             selected: root.tab;
             changed-to(i) => { root.tab = i; }
         }
@@ -831,7 +831,7 @@ export component SettingsSheet inherits Rectangle {
 
                     SettingRow {
                         label: "Export everything as JSON";
-                        detail: "Ctrl Shift E";
+                        detail: Api.keys-for("export-all", App.shortcut-version);
                         Button {
                             text: "Export…";
                             has-icon: true;
@@ -842,7 +842,7 @@ export component SettingsSheet inherits Rectangle {
 
                     SettingRow {
                         label: "Import, merging with your data";
-                        detail: "Ctrl Shift I";
+                        detail: Api.keys-for("import", App.shortcut-version);
                         Button {
                             text: "Import…";
                             has-icon: true;
@@ -985,7 +985,7 @@ export component SettingsSheet inherits Rectangle {
                 if root.tab == 4: VerticalLayout {
                     spacing: 6px;
                     Text {
-                        text: "Plan your day on the Today page (Ctrl T). Reminders ask about it: what's due in the morning, a check-in at midday, what's left two hours before the end of the day, and a wrap-up, plus a weekly review.";
+                        text: "Plan your day on the Today page" + (Api.keys-for("today", App.shortcut-version) == "" ? "" : " (" + Api.keys-for("today", App.shortcut-version) + ")") + ". Reminders ask about it: what's due in the morning, a check-in at midday, what's left two hours before the end of the day, and a wrap-up, plus a weekly review.";
                         color: Theme.text-2;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -1113,6 +1113,101 @@ export component SettingsSheet inherits Rectangle {
                         color: Theme.text-3;
                         font-size: 11px;
                         wrap: word-wrap;
+                    }
+                }
+                if root.tab == 5: VerticalLayout {
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        padding-bottom: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: App.recording-shortcut != ""
+                                ? "Press the new keys, with Ctrl or Alt. Esc cancels, Backspace leaves the action without a shortcut."
+                                : "Click a shortcut to change it. Keys another action used move to the new one.";
+                            color: Theme.text-3;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: "Restore Defaults";
+                            has-icon: true;
+                            icon: Icons.undo-2;
+                            clicked => { Api.reset-shortcuts(); }
+                        }
+                    }
+
+                    // Takes the next key press while a row waits for its new keys.
+                    recorder := FocusScope {
+                        height: 0px;
+                        changed has-focus => {
+                            if !self.has-focus {
+                                App.recording-shortcut = "";
+                            }
+                        }
+                        key-pressed(event) => {
+                            if App.recording-shortcut == "" {
+                                return reject;
+                            }
+                            if event.text == Key.Escape {
+                                App.recording-shortcut = "";
+                                return accept;
+                            }
+                            if (event.text == Key.Backspace || event.text == Key.Delete) && !event.modifiers.control && !event.modifiers.alt {
+                                Api.clear-shortcut(App.recording-shortcut);
+                                return accept;
+                            }
+                            if event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Control || event.text == Key.ControlR
+                                || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Meta || event.text == Key.MetaR {
+                                return accept;
+                            }
+                            Api.record-shortcut(App.recording-shortcut, event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
+                            return accept;
+                        }
+                    }
+
+                    for row in App.shortcuts: VerticalLayout {
+                        if row.first: Text {
+                            text: row.group;
+                            color: Theme.text-2;
+                            font-size: 11px;
+                            font-weight: 600;
+                            height: 28px;
+                            vertical-alignment: bottom;
+                        }
+                        HorizontalLayout {
+                            min-height: 32px;
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.label;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            if row.changed: IconButton {
+                                icon: Icons.undo-2;
+                                tooltip: "Back to the default";
+                                y: (parent.height - self.height) / 2;
+                                clicked => { Api.reset-shortcut(row.id); }
+                            }
+                            if row.id == "": Text {
+                                text: row.keys;
+                                color: Theme.text-3;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            if row.id != "": Button {
+                                text: App.recording-shortcut == row.id ? "Press keys…" : row.keys == "" ? "None" : row.keys;
+                                active: App.recording-shortcut == row.id;
+                                y: (parent.height - self.height) / 2;
+                                clicked => {
+                                    App.recording-shortcut = row.id;
+                                    recorder.focus();
+                                }
+                            }
+                        }
                     }
                 }
             }

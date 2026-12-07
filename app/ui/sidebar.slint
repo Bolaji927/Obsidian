@@ -153,14 +153,14 @@ export component Sidebar inherits Rectangle {
         SidebarRow {
             icon: Icons.square-pen;
             text: "New work item";
-            trailing: "Ctrl N";
+            trailing: Api.keys-for("new-task", App.shortcut-version);
             clicked => { root.new-task(); }
         }
 
         SidebarRow {
             icon: Icons.search;
             text: "Search";
-            trailing: "Ctrl K";
+            trailing: Api.keys-for("search", App.shortcut-version);
             clicked => { root.open-search(); }
         }
 

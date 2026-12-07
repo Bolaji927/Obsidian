@@ -38,6 +38,8 @@ pub struct Settings {
     pub markdown: openboard_core::MarkdownOptions,
     /// The day each reminder last showed, by kind, so it shows once a day.
     pub reminders_shown: std::collections::HashMap<String, String>,
+    /// Shortcuts changed in Settings › Shortcuts, by action; the rest keep their defaults.
+    pub shortcuts: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
@@ -66,6 +68,7 @@ impl Default for Settings {
             server_token: String::new(),
             markdown: openboard_core::MarkdownOptions::default(),
             reminders_shown: Default::default(),
+            shortcuts: Default::default(),
         }
     }
 }

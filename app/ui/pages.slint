@@ -254,7 +254,7 @@ component ProjectMenu inherits PopupWindow {
                 text: "Edit theme and icon";
                 has-icon: true;
                 icon: Icons.palette;
-                shortcut: "Ctrl Shift T";
+                shortcut: Api.keys-for("theme", App.shortcut-version);
                 clicked => { root.edit-theme(); }
             }
 
@@ -269,7 +269,7 @@ component ProjectMenu inherits PopupWindow {
                 text: "Export project";
                 has-icon: true;
                 icon: Icons.download;
-                shortcut: "Ctrl Alt E";
+                shortcut: Api.keys-for("export-project", App.shortcut-version);
                 clicked => { Api.export-project(); }
             }
 
@@ -277,7 +277,7 @@ component ProjectMenu inherits PopupWindow {
                 text: "Export Markdown";
                 has-icon: true;
                 icon: Icons.file-text;
-                shortcut: "Ctrl Alt M";
+                shortcut: Api.keys-for("markdown", App.shortcut-version);
                 clicked => { Api.open-markdown(); }
             }
 

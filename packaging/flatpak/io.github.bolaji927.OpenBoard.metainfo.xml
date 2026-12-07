@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.2" date="2026-12-07">
+      <description>
+        <p>Settings › Shortcuts lists every keyboard shortcut and lets you change them, one at a time or back to the defaults all at once. The web app has the same list in its settings. On phones, the web app's calendar PDF export now saves through the share sheet.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-07">
       <description>
         <p>The due date picker opens on today when a work item has no date yet, instead of an empty month.</p>
