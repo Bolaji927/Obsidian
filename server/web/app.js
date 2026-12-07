@@ -2393,13 +2393,28 @@ async function timesheetText(format) {
 }
 function download(name, text, type) {
   const blob = text instanceof Blob ? text : new Blob([text], { type });
-  const file = new File([blob], name, { type: blob.type || type });
-  if (phone() && navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file] }).catch(() => {}); return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  return saveFiles([new File([blob], name, { type: blob.type || type })]);
+}
+// Files to keep: on a phone through the share sheet (Save to Files, Drive, …), else as downloads.
+// Call it straight from a tap: phones refuse to share once other work came in between. Resolves to
+// false when the person cancelled the share sheet.
+function saveFiles(files) {
+  const plain = () => {
+    for (const file of files) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = file.name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    return true;
+  };
+  if (phone() && navigator.canShare?.({ files })) {
+    return navigator.share({ files }).then(() => true, (e) => (e?.name === 'AbortError' ? false : plain()));
+  }
+  return Promise.resolve(plain());
 }
 const fileSafe = (s) => s.replace(/[\\/:*?"<>|]/g, '').trim() || 'OpenBoard';
 
@@ -2510,6 +2525,31 @@ async function refreshCalendarExport() {
   const page = o.kind === 'pdf' || o.kind === 'png';
   overlay.pages = page ? pages : null;
   overlay.text = page ? null : pages[0] ?? '';
+  overlay.files = null;
+  renderOverlay();
+  if (page && pages.length) prepareCalendarFiles(asked);
+}
+// The PDF or PNGs, made while the preview shows, so Save hands them over at once.
+async function prepareCalendarFiles(asked) {
+  const c = overlay, o = c.o;
+  const scope = c.pid ? I.project.get(c.pid)?.name || 'Calendar' : 'Calendar';
+  try {
+    let files;
+    if (o.kind === 'pdf') {
+      const pages = [];
+      for (const svg of c.pages) pages.push(await svgJPEG(svg));
+      const stem = fileSafe(`${scope} ${c.month}${o.months > 1 ? `+${o.months - 1}` : ''}`);
+      files = [new File([pdfOfImages(pages)], `${stem}.pdf`, { type: 'application/pdf' })];
+    } else {
+      files = [];
+      for (let i = 0; i < c.pages.length; i++) files.push(new File([await svgPNG(c.pages[i])], `${fileSafe(`${scope} ${shiftMonth(c.month, i)}`)}.png`, { type: 'image/png' }));
+    }
+    if (asked !== cxAsked || overlay !== c) return;
+    c.files = files;
+  } catch (e) {
+    if (asked !== cxAsked || overlay !== c) return;
+    c.error = e.message || 'The pages couldn’t be drawn.';
+  }
   renderOverlay();
 }
 const svgURL = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -2542,14 +2582,14 @@ function calendarExportHTML() {
           ${o.kind === 'agenda' ? box('empty_days', 'Days with nothing due', o.empty_days) : ''}${markdown ? box('front_matter', 'Front matter (Obsidian)', o.front_matter) : ''}</div></div></div>
         <div class="settings-group"><div class="formline acc-form"><span>Each work item shows</span><div class="checks">
           ${box('show_id', 'ID', o.show_id)}${all ? box('show_project', page ? 'Project color' : 'Project name', o.show_project) : ''}${box('show_priority', 'Priority', o.show_priority)}${box('show_time', 'Time logged', o.show_time)}</div></div></div>
-        <p class="hint">${page ? 'The PDF opens your browser’s print dialog: choose Save as PDF. Each month is one page.' : 'Markdown for Obsidian or any notes app.'}</p>
+        <p class="hint">${page ? 'Each month is one page, at print resolution. On a phone, Save opens the share sheet: choose Save to Files.' : 'Markdown for Obsidian or any notes app.'}</p>
       </div>
       <div class="md-preview-col">
         <div class="md-preview-head"><span class="settings-title" style="margin:0">Preview</span><span class="grow"></span>${c.text != null ? `<span class="hint">${c.text.split('\n').length} lines</span>` : ''}</div>
         <div class="md-preview ${page ? 'cx-preview' : ''}">${preview}</div>
       </div>
     </div>
-    <div class="sheet-foot">${markdown ? `<button class="btn" data-act="cx-copy" ${c.text == null ? 'disabled' : ''}>${ic('copy', 's13')}Copy</button>` : ''}<span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="cx-save" ${(page ? c.pages?.length : c.text != null) ? '' : 'disabled'}>${ic('download', 's13')}Save ${ext}</button></div>
+    <div class="sheet-foot">${markdown ? `<button class="btn" data-act="cx-copy" ${c.text == null ? 'disabled' : ''}>${ic('copy', 's13')}Copy</button>` : ''}<span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="cx-save" ${(page ? c.files?.length : c.text != null) ? '' : 'disabled'}>${ic('download', 's13')}${page && c.pages?.length && !c.files && !c.error ? 'Preparing…' : `Save ${ext}`}</button></div>
   </div>`;
 }
 // A page's size in points, from its view box.
@@ -2560,8 +2600,8 @@ function svgPoints(svg) {
 function svgImage(svg) {
   return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => reject(new Error('The page couldn’t be drawn.')); img.src = svgURL(svg); });
 }
-// PNG at print resolution (200 dpi), like the desktop app.
-async function svgPNG(svg) {
+// A page drawn at print resolution (200 dpi), like the desktop app.
+async function svgCanvas(svg) {
   const [w, h] = svgPoints(svg);
   const scale = 200 / 72;
   const canvas = document.createElement('canvas');
@@ -2569,27 +2609,40 @@ async function svgPNG(svg) {
   const g = canvas.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
   g.drawImage(await svgImage(svg), 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return { canvas, w, h };
 }
-// The PDF: the pages in a print window sized to the paper; the browser saves it as PDF.
-function printPages(pages, title) {
-  const [w, h] = svgPoints(pages[0]);
-  const frame = document.createElement('iframe');
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-  document.body.append(frame);
-  const doc = frame.contentDocument;
-  doc.open();
-  doc.write(`<!DOCTYPE html><html><head><title>${esc(title)}</title><style>@page { size: ${w}pt ${h}pt; margin: 0 } html, body { margin: 0 } img { display: block; width: ${w}pt; height: ${h}pt; page-break-after: always; break-after: page } img:last-child { page-break-after: auto; break-after: auto }</style></head><body>${pages.map((svg) => `<img src="${svgURL(svg)}">`).join('')}</body></html>`);
-  doc.close();
-  const images = [...doc.images];
-  Promise.all(images.map((img) => (img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })))).then(() => {
-    frame.contentWindow.focus();
-    frame.contentWindow.print();
-    setTimeout(() => frame.remove(), 60000);
+const canvasBlob = (canvas, type, quality) => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The page couldn’t be drawn.'))), type, quality));
+async function svgPNG(svg) { return canvasBlob((await svgCanvas(svg)).canvas, 'image/png'); }
+async function svgJPEG(svg) {
+  const { canvas, w, h } = await svgCanvas(svg);
+  const bytes = new Uint8Array(await (await canvasBlob(canvas, 'image/jpeg', 0.92)).arrayBuffer());
+  return { w, h, pw: canvas.width, ph: canvas.height, bytes };
+}
+// A PDF with one JPEG per page, each filling a page of `w` × `h` points.
+function pdfOfImages(pages) {
+  const enc = new TextEncoder();
+  const parts = [], offsets = [];
+  let length = 0;
+  const add = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); length += b.length; };
+  const object = (n, ...body) => { offsets[n - 1] = length; add(`${n} 0 obj\n`); body.forEach(add); add('\nendobj\n'); };
+  add(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a])); // %PDF-1.4 and a binary line
+  object(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  object(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] /Count ${pages.length} >>`);
+  pages.forEach((p, i) => {
+    const [page, content, image] = [3 + i * 3, 4 + i * 3, 5 + i * 3];
+    const w = p.w.toFixed(2), h = p.h.toFixed(2);
+    object(page, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${content} 0 R >>`);
+    const draw = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+    object(content, `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
+    object(image, `<< /Type /XObject /Subtype /Image /Width ${p.pw} /Height ${p.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.bytes.length} >>\nstream\n`, p.bytes, '\nendstream');
   });
+  const xref = length;
+  add(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  add(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
 }
 const calendarExportActions = {
-  'cx-kind': (el) => { overlay.o.kind = el.dataset.v; overlay.pages = null; overlay.text = null; renderOverlay(); refreshCalendarExport(); },
+  'cx-kind': (el) => { overlay.o.kind = el.dataset.v; overlay.pages = null; overlay.text = null; overlay.files = null; renderOverlay(); refreshCalendarExport(); },
   'cx-months': (el) => { overlay.o.months = Number(el.dataset.v); refreshCalendarExport(); },
   'cx-orient': (el) => { overlay.o.landscape = el.dataset.v === 'landscape'; refreshCalendarExport(); },
   'cx-paper': (el) => { overlay.o.paper = el.dataset.v; refreshCalendarExport(); },
@@ -2600,17 +2653,14 @@ const calendarExportActions = {
     const c = overlay, o = c.o;
     const scope = c.pid ? I.project.get(c.pid)?.name || 'Calendar' : 'Calendar';
     const stem = fileSafe(`${scope} ${c.month}${o.months > 1 ? `+${o.months - 1}` : ''}`);
-    try {
-      if (o.kind === 'pdf') { printPages(c.pages, stem); return; }
-      if (o.kind === 'png') {
-        for (let i = 0; i < c.pages.length; i++) download(`${fileSafe(`${scope} ${shiftMonth(c.month, i)}`)}.png`, await svgPNG(c.pages[i]), 'image/png');
-        toast(c.pages.length > 1 ? `Saved ${c.pages.length} PNGs` : 'Saved the PNG');
-        closeOverlay();
-        return;
-      }
-      download(`${stem}${o.kind === 'agenda' ? ' agenda' : ''}.md`, c.text, 'text/markdown');
-      closeOverlay();
-    } catch (e) { toast(e.message || 'That didn’t work.', true); }
+    // No awaiting before saveFiles: a phone allows sharing only straight after the tap.
+    const files = o.kind === 'pdf' || o.kind === 'png' ? c.files
+      : [new File([c.text], `${stem}${o.kind === 'agenda' ? ' agenda' : ''}.md`, { type: 'text/markdown' })];
+    if (!files?.length) return;
+    const saved = await saveFiles(files).catch((e) => { toast(e?.message || 'That didn’t work.', true); return null; });
+    if (!saved) return;
+    toast(files.length > 1 ? `Saved ${files.length} files` : `Saved ${files[0].name}`);
+    if (overlay === c) closeOverlay();
   },
 };
 function calendarExportChange(el) {
