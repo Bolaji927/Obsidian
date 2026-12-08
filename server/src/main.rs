@@ -21,6 +21,7 @@ mod auth;
 mod backup;
 mod mcp;
 mod members;
+mod oauth;
 mod reminders;
 mod shares;
 
@@ -82,6 +83,8 @@ pub struct Shared {
     pub owner: Ws,
     /// Co-workers' accounts (members.json and accounts/ in the data folder).
     pub members: members::Members,
+    /// Apps registered for OAuth sign-in (claude.ai), and codes waiting to be swapped.
+    pub oauth: oauth::OAuth,
 }
 
 impl Shared {
@@ -150,7 +153,9 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let members = members::Members::open(store_path.parent().unwrap_or(std::path::Path::new(".")));
+    let folder = store_path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+    let members = members::Members::open(&folder);
+    let oauth = oauth::OAuth::open(&folder);
     let token = std::env::var("OPENBOARD_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let listen: SocketAddr = std::env::var("OPENBOARD_LISTEN")
         .ok()
@@ -172,7 +177,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let shared = Arc::new(Shared { token, owner, members });
+    let shared = Arc::new(Shared { token, owner, members, oauth });
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     runtime.block_on(serve(shared, listen, backups));
@@ -225,6 +230,8 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
         .route("/setup", post(auth::setup))
         .route("/account", post(auth::account))
         .route("/invite", post(auth::invite))
+        .route("/oauth/client", get(oauth::client_info))
+        .route("/oauth/approve", post(oauth::approve))
         .route("/shares", post(shares::manage))
         .route("/share/{token}", get(shares::data))
         .route("/share/{token}/events", get(shares::events))
@@ -233,6 +240,14 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
     let app = Router::new()
         .nest("/api", api)
         .route("/healthz", get(|| async { "ok" }))
+        .route("/.well-known/oauth-protected-resource", get(oauth::protected_resource))
+        .route("/.well-known/oauth-protected-resource/api/mcp", get(oauth::protected_resource))
+        .route("/.well-known/oauth-authorization-server", get(oauth::authorization_server))
+        .route("/.well-known/oauth-authorization-server/api/mcp", get(oauth::authorization_server))
+        .route("/.well-known/openid-configuration", get(oauth::authorization_server))
+        .route("/oauth/authorize", get(oauth::authorize_page))
+        .route("/oauth/register", post(oauth::register))
+        .route("/oauth/token", post(oauth::token))
         .route("/share/{token}", get(shares::page))
         .fallback(get(assets::serve))
         .with_state(shared.clone());

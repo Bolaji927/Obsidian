@@ -1194,6 +1194,11 @@ function accessHTML() {
         ${d.tokens.map((t) => `<div class="formline"><span class="k">${ic('key-round', 's13')} ${esc(t.name)}<br><span class="hint">made ${ago(t.created)}${t.used ? `, last used ${ago(t.used)}` : ', never used'}</span></span><button class="btn small danger" data-act="acc-revoke" data-id="${t.id}">Revoke</button></div>`).join('')}
         <div class="formline"><span class="k"></span><button class="btn small" data-act="acc-new-token">${ic('plus', 's13')}New token…</button></div>
       </div>
+      <div class="settings-title">Connected apps</div>
+      <div class="settings-group">
+        <div class="formline"><span class="k hint">Apps you allowed by signing in, like Claude on claude.ai (add <b>${esc(location.origin)}/api/mcp</b> as a custom connector). Disconnecting one stops it at once.</span></div>
+        ${(d.connections || []).map((c) => `<div class="formline"><span class="k">${ic('link', 's13')} ${esc(c.name)}<br><span class="hint">connected ${ago(c.created)}${c.used ? `, last used ${ago(c.used)}` : ''}</span></span><button class="btn small danger" data-act="acc-disconnect" data-id="${c.id}">Disconnect</button></div>`).join('') || '<div class="formline"><span class="k hint">None.</span></div>'}
+      </div>
       ${d.admin ? membersHTML(a) : ''}`;
   }
   return `<div class="sheet" role="dialog" aria-label="Sign-in and security">
@@ -1254,6 +1259,12 @@ const accessActions = {
     const made = name ? await account('create_token', { name }).catch(() => null) : null;
     await openAccess();
     if (made && overlay?.kind === 'access') { overlay.made = made; renderOverlay(); }
+  },
+  'acc-disconnect': async (el) => {
+    const c = overlay.data.connections.find((x) => x.id === el.dataset.id);
+    const ok = await ask(`Disconnect ${c?.name || 'the app'}?`, { text: 'It stops working at once. Connect it again by signing in from the app.', ok: 'Disconnect', danger: true, input: false });
+    if (ok) await account('revoke_connection', { id: el.dataset.id }).catch(() => {});
+    openAccess();
   },
   'mem-invite': async () => {
     const label = await ask('Invite someone', { placeholder: 'Their name', text: 'They get a link to choose their own user name and password.', ok: 'Make link' });

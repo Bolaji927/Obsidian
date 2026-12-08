@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.4.1" date="2026-12-08">
+      <description>
+        <p>The server signs apps in with OAuth, so Claude on claude.ai can add OpenBoard as a custom connector: each person signs into their own account and allows it, and Settings › Security lists the connected apps to disconnect them.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-08">
       <description>
         <p>The server has accounts for co-workers: the admin invites people by link, and each gets their own OpenBoard on the server, with their own projects, login, two-step sign-in, app tokens for the desktop app, share links, reminders and backups. Settings › Security › Accounts lists them, sends new links, and turns accounts off.</p>

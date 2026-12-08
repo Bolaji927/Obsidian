@@ -51,6 +51,26 @@ pub struct AppToken {
     pub used: Option<i64>,
 }
 
+/// An app connected by OAuth (Claude on claude.ai, say): its current access token and refresh
+/// token, as hashes. Listed in Settings › Security, and revocable.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Connection {
+    pub id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub created: i64,
+    #[serde(default)]
+    pub used: Option<i64>,
+    pub access: String,
+    pub access_expires: i64,
+    pub refresh: String,
+    pub refresh_expires: i64,
+}
+
+/// An OAuth access token lasts an hour; the app refreshes it, which works for 90 days from the last use.
+pub const ACCESS_SECONDS: i64 = 3600;
+pub const REFRESH_DAYS: i64 = 90;
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Data {
     #[serde(default)]
@@ -59,6 +79,8 @@ pub struct Data {
     pub sessions: Vec<Session>,
     #[serde(default)]
     pub tokens: Vec<AppToken>,
+    #[serde(default)]
+    pub connections: Vec<Connection>,
 }
 
 pub struct Accounts {
@@ -236,6 +258,79 @@ impl Accounts {
         self.save(&data);
         (token, value)
     }
+}
+
+impl Accounts {
+    /// A secret with the account in it: `<kind>_<hex>` for the admin, `<kind>_<id>_<hex>` otherwise.
+    fn secret(&self, kind: &str) -> String {
+        if self.prefix.is_empty() {
+            format!("{kind}_{}", hex(&random_bytes::<24>()))
+        } else {
+            format!("{kind}_{}_{}", self.prefix, hex(&random_bytes::<24>()))
+        }
+    }
+
+    /// Connects an app by OAuth: returns the connection, its access token and its refresh token.
+    pub fn connect(&self, client_id: &str, client_name: &str) -> (Connection, String, String) {
+        let (access, refresh) = (self.secret("oba"), self.secret("obr"));
+        let time = now();
+        let connection = Connection {
+            id: hex(&random_bytes::<8>()),
+            client_id: client_id.to_string(),
+            client_name: client_name.to_string(),
+            created: time,
+            used: None,
+            access: sha256(&access),
+            access_expires: time + ACCESS_SECONDS,
+            refresh: sha256(&refresh),
+            refresh_expires: time + REFRESH_DAYS * 86_400,
+        };
+        let mut data = self.data.lock().unwrap();
+        data.connections.push(connection.clone());
+        self.save(&data);
+        (connection, access, refresh)
+    }
+
+    /// The connection an OAuth access token belongs to, while it's good.
+    pub fn oauth_access(&self, value: &str) -> Option<String> {
+        let hash = sha256(value);
+        let mut data = self.data.lock().unwrap();
+        let time = now();
+        let connection = data.connections.iter_mut().find(|c| equal(&c.access, &hash))?;
+        if connection.access_expires < time {
+            return None;
+        }
+        let stale = connection.used.is_none_or(|used| time - used > 3600);
+        connection.used = Some(time);
+        let id = connection.id.clone();
+        if stale {
+            self.save(&data);
+        }
+        Some(id)
+    }
+
+    /// Swaps a refresh token for a new access token and refresh token (the old ones stop working).
+    pub fn refresh(&self, value: &str, client_id: &str) -> Option<(String, String)> {
+        let hash = sha256(value);
+        let (access, refresh) = (self.secret("oba"), self.secret("obr"));
+        let mut data = self.data.lock().unwrap();
+        let time = now();
+        data.connections.retain(|c| c.refresh_expires > time);
+        let connection = data.connections.iter_mut().find(|c| equal(&c.refresh, &hash) && c.client_id == client_id)?;
+        connection.access = sha256(&access);
+        connection.access_expires = time + ACCESS_SECONDS;
+        connection.refresh = sha256(&refresh);
+        connection.refresh_expires = time + REFRESH_DAYS * 86_400;
+        connection.used = Some(time);
+        self.save(&data);
+        Some((access, refresh))
+    }
+}
+
+/// The account id in a token or secret (`obt_…`, `oba_…`, `obr_…`): "" for the admin's.
+pub fn account_in(value: &str) -> &str {
+    let rest = ["obt_", "oba_", "obr_"].iter().find_map(|p| value.strip_prefix(p)).unwrap_or("");
+    rest.split_once('_').map_or("", |(id, _)| id)
 }
 
 // ---------- Two-step sign-in (TOTP, RFC 6238: 6 digits every 30 seconds) ----------
@@ -442,6 +537,29 @@ mod tests {
         assert!(!text.contains(&cookie) && !text.contains(&value), "only hashes are stored");
         reopened.end_session(&hash);
         assert!(reopened.session(&cookie).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn oauth_connections_refresh_and_expire() {
+        let dir = std::env::temp_dir().join(format!("openboard-oauth-{}", hex(&random_bytes::<6>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let accounts = Accounts::open_for(dir.join("auth.json"), "ab12");
+        let (connection, access, refresh) = accounts.connect("client1", "Claude");
+        assert!(access.starts_with("oba_ab12_") && refresh.starts_with("obr_ab12_"));
+        assert_eq!(account_in(&access), "ab12");
+        assert_eq!(account_in("obt_0123abcd"), "");
+        assert_eq!(accounts.oauth_access(&access), Some(connection.id.clone()));
+        assert!(accounts.refresh(&refresh, "someone-else").is_none(), "only its own app may refresh");
+        let (access2, refresh2) = accounts.refresh(&refresh, "client1").unwrap();
+        assert!(accounts.oauth_access(&access).is_none(), "the old access token stops working");
+        assert!(accounts.refresh(&refresh, "client1").is_none(), "a refresh token works once");
+        assert_eq!(accounts.oauth_access(&access2), Some(connection.id.clone()));
+        accounts.data.lock().unwrap().connections[0].access_expires = now() - 1;
+        assert!(accounts.oauth_access(&access2).is_none(), "an hour later the access token is done");
+        assert!(accounts.refresh(&refresh2, "client1").is_some());
+        let text = std::fs::read_to_string(dir.join("auth.json")).unwrap();
+        assert!(!text.contains(&access2) && !text.contains(&refresh2));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

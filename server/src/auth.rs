@@ -84,9 +84,15 @@ pub fn who(state: &AppState, headers: &HeaderMap) -> Option<Who> {
         if state.token.as_deref().is_some_and(|token| equal(&value, token)) {
             return Some(Who::Master);
         }
-        let account = value.strip_prefix("obt_").and_then(|rest| rest.split_once('_')).map_or("", |(id, _)| id);
+        let account = accounts::account_in(&value);
         let workspace = account_of(state, account)?;
-        return workspace.accounts.app_token(&value).map(|id| Who::App(account.to_string(), id));
+        // An OAuth connection (claude.ai) is an app like any other: it can't change the login.
+        let id = if value.starts_with("oba_") {
+            workspace.accounts.oauth_access(&value)
+        } else {
+            workspace.accounts.app_token(&value)
+        };
+        return id.map(|id| Who::App(account.to_string(), id));
     }
     if let Some(value) = cookie(headers, SESSION_COOKIE) {
         let (account, secret) = value.split_once('.').unwrap_or(("", value.as_str()));
@@ -129,8 +135,9 @@ fn address(headers: &HeaderMap, peer: SocketAddr) -> Option<String> {
 }
 
 pub async fn require(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
-    let open = matches!(request.uri().path(), "/session" | "/login" | "/logout" | "/setup" | "/invite")
-        || request.uri().path().starts_with("/share/");
+    let open =
+        matches!(request.uri().path(), "/session" | "/login" | "/logout" | "/setup" | "/invite" | "/oauth/client")
+            || request.uri().path().starts_with("/share/");
     if open {
         return next.run(request).await;
     }
@@ -143,7 +150,18 @@ pub async fn require(State(state): State<AppState>, mut request: Request, next: 
             }
             None => (StatusCode::UNAUTHORIZED, Json(json!({ "error": "This account is turned off." }))).into_response(),
         },
-        None => (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Sign in first." }))).into_response(),
+        None => {
+            let mut response = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Sign in first." }))).into_response();
+            // MCP clients (claude.ai) find out how to sign in from here: OAuth, described at this address.
+            if request.uri().path() == "/mcp" {
+                let metadata =
+                    format!("{}/.well-known/oauth-protected-resource", crate::oauth::origin(request.headers()));
+                if let Ok(value) = HeaderValue::from_str(&format!("Bearer resource_metadata=\"{metadata}\"")) {
+                    response.headers_mut().insert(header::WWW_AUTHENTICATE, value);
+                }
+            }
+            response
+        }
     }
 }
 
@@ -455,6 +473,7 @@ pub async fn account(
                     "current": current.as_deref() == Some(s.hash.as_str()),
                 })).collect::<Vec<_>>(),
                 "tokens": data.tokens.iter().map(|t| json!({ "id": t.id, "name": t.name, "created": t.created, "used": t.used })).collect::<Vec<_>>(),
+                "connections": data.connections.iter().filter(|c| c.refresh_expires > now()).map(|c| json!({ "id": c.id, "name": c.client_name, "created": c.created, "used": c.used })).collect::<Vec<_>>(),
                 "server_token": state.token.is_some() && who.admin(),
                 "admin": who.admin(),
             }))
@@ -540,6 +559,13 @@ pub async fn account(
             let name = if name.trim().is_empty() { "App".to_string() } else { name.trim().chars().take(64).collect() };
             let (token, value) = accounts.create_token(&name);
             Json(json!({ "id": token.id, "name": token.name, "token": value })).into_response()
+        }
+        "revoke_connection" => {
+            let id = text("id");
+            let mut data = accounts.data.lock().unwrap();
+            data.connections.retain(|c| c.id != id);
+            accounts.save(&data);
+            Json(json!({ "ok": true })).into_response()
         }
         "revoke_token" => {
             let id = text("id");

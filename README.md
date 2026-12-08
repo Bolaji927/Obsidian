@@ -146,6 +146,16 @@ Everything stays in the data folder: the admin's files where they always were, a
 in `accounts/<id>/` (data file, `auth.json`, `shares.json`, `Backups/`), listed in `members.json`.
 Moving the server to another machine (a VPS, say) is copying that folder.
 
+### Claude on claude.ai (custom connector)
+
+The server signs apps in with OAuth, so Claude's chat can use your OpenBoard: in claude.ai, **Settings
+› Connectors › Add custom connector**, give it `https://<your server>/api/mcp` (it must be reachable
+from the internet: Tailscale Funnel with `OPENBOARD_PUBLIC=1`), and connect. A page on your server asks
+you to sign in (each person into their own account, with their two-step code) and to allow Claude.
+After that Claude has the same tools as `openboard mcp`. **Settings › Security… › Connected apps**
+lists what you connected and disconnects it. Access tokens last an hour and refresh for 90 days from
+the last use; the server keeps only their hashes.
+
 ### Templates
 
 Save a board to start new projects from, or a module with its work items to reuse on any board:
