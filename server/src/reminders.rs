@@ -46,8 +46,10 @@ pub fn start(shared: std::sync::Arc<Shared>) {
         .name("openboard-reminders".into())
         .spawn(move || {
             loop {
-                if let Err(error) = tick(&shared.store) {
-                    eprintln!("openboard-server: reminders: {error}");
+                for workspace in shared.all() {
+                    if let Err(error) = tick(&workspace.store) {
+                        eprintln!("openboard-server: reminders: {error}");
+                    }
                 }
                 std::thread::sleep(Duration::from_secs(30));
             }

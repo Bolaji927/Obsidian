@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::Shared;
+use crate::Workspace;
 
 const KEPT: usize = 14;
 
@@ -21,7 +21,7 @@ fn backups(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-pub fn run_if_due(shared: &Shared) {
+pub fn run_if_due(shared: &Workspace) {
     let folder = folder(&shared.store_path);
     let newest = backups(&folder)
         .iter()

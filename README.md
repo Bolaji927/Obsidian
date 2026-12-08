@@ -132,6 +132,20 @@ tokens can use your work items but can't change the login. Five wrong tries from
 out for 15 minutes. Forgot the password? **Forgot your password?** on the sign-in page sets a new one
 with the access token, and signs out every browser.
 
+### Accounts for co-workers
+
+The first login is the admin's. **Settings › Security… › Accounts** invites co-workers: name them,
+send the link, and they choose their own user name and password. Each account is its own OpenBoard
+on the same server, with its own projects and work items, two-step sign-in, app tokens (for their
+desktop app and agents), share links, phone reminders and daily backups; nobody sees anyone else's
+work. An invite link works once, for 7 days. **Reset link** sends someone a link to choose a new
+password (it signs out their browsers and turns two-step sign-in off), and **Turn off** locks an
+account out (sign-in, tokens, share links, reminders) while keeping its data until **Turn on**.
+
+Everything stays in the data folder: the admin's files where they always were, and each co-worker's
+in `accounts/<id>/` (data file, `auth.json`, `shares.json`, `Backups/`), listed in `members.json`.
+Moving the server to another machine (a VPS, say) is copying that folder.
+
 ### Templates
 
 Save a board to start new projects from, or a module with its work items to reuse on any board:

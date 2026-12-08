@@ -15,7 +15,7 @@ use std::convert::Infallible;
 use std::sync::atomic::Ordering;
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::Query;
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -29,7 +29,8 @@ use serde_json::{Map, Value, json};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::WatchStream;
 
-use crate::AppState;
+use crate::Ws;
+use axum::Extension;
 
 pub struct Failure(StatusCode, String);
 
@@ -64,7 +65,7 @@ type Answer = Result<Json<Value>, Failure>;
 
 /// Runs store work off the async threads; SQLite calls block.
 async fn blocking<T: Send + 'static>(
-    state: &AppState,
+    state: &Ws,
     work: impl FnOnce(&ProjectStore) -> Result<T, Failure> + Send + 'static,
 ) -> Result<T, Failure> {
     let store = state.store.clone();
@@ -73,7 +74,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| Failure(StatusCode::INTERNAL_SERVER_ERROR, "The server stopped that request.".into()))?
 }
 
-pub async fn state(State(state): State<AppState>) -> Answer {
+pub async fn state(Extension(state): Extension<Ws>) -> Answer {
     let revision = state.revision.load(Ordering::SeqCst);
     let snapshot = blocking(&state, move |store| {
         let projects = store.projects(true)?;
@@ -105,7 +106,9 @@ pub async fn state(State(state): State<AppState>) -> Answer {
     Ok(Json(snapshot))
 }
 
-pub async fn events(State(state): State<AppState>) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+pub async fn events(
+    Extension(state): Extension<Ws>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
     let stream = WatchStream::new(state.changes.subscribe())
         .map(|revision| Ok(Event::default().event("revision").data(revision.to_string())));
     Sse::new(stream).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(20)))
@@ -116,7 +119,7 @@ pub struct ExportQuery {
     project: Option<String>,
 }
 
-pub async fn export(State(state): State<AppState>, Query(query): Query<ExportQuery>) -> Result<Response, Failure> {
+pub async fn export(Extension(state): Extension<Ws>, Query(query): Query<ExportQuery>) -> Result<Response, Failure> {
     let (json, name) = blocking(&state, move |store| match query.project {
         Some(id) => {
             let project =
@@ -228,7 +231,7 @@ fn patch_task(task: &mut TaskItem, patch: &Map<String, Value>) -> Result<(), Fai
     Ok(())
 }
 
-pub async fn call(State(state): State<AppState>, Json(body): Json<Value>) -> Answer {
+pub async fn call(Extension(state): Extension<Ws>, Json(body): Json<Value>) -> Answer {
     let op = body.get("op").and_then(Value::as_str).unwrap_or_default().to_string();
     let reads = matches!(
         op.as_str(),

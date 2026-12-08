@@ -195,8 +195,13 @@ fn private(mut response: Response) -> Response {
     response
 }
 
+/// The workspace holding a share link, and the link: links are found in every account's.
+fn find(state: &AppState, token: &str) -> Option<(crate::Ws, Share)> {
+    state.all().into_iter().find_map(|w| w.shares.find(token).map(|s| (w, s)))
+}
+
 pub async fn data(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    let Some(share) = state.shares.find(&token) else { return gone() };
+    let Some((state, share)) = find(&state, &token) else { return gone() };
     let store = state.store.clone();
     match tokio::task::spawn_blocking(move || view(&store, &share)).await {
         Ok(Ok(board)) => private(Json(board).into_response()),
@@ -205,9 +210,7 @@ pub async fn data(State(state): State<AppState>, Path(token): Path<String>) -> R
 }
 
 pub async fn events(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    if state.shares.find(&token).is_none() {
-        return gone();
-    }
+    let Some((state, _)) = find(&state, &token) else { return gone() };
     let stream = WatchStream::new(state.changes.subscribe())
         .map(|revision| Ok::<_, Infallible>(Event::default().event("revision").data(revision.to_string())));
     private(Sse::new(stream).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(20))).into_response())
@@ -233,11 +236,11 @@ fn refuse(status: StatusCode, message: &str) -> Response {
 
 /// Make, change, list and turn off links. Not with an app token: an agent can't publish your board.
 pub async fn manage(
-    State(state): State<AppState>,
+    axum::Extension(state): axum::Extension<crate::Ws>,
     axum::Extension(who): axum::Extension<Who>,
     Json(body): Json<Value>,
 ) -> Response {
-    if matches!(who, Who::App(_)) {
+    if matches!(who, Who::App(..)) {
         return refuse(StatusCode::FORBIDDEN, "App tokens can't make share links. Use the web app.");
     }
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");

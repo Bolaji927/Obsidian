@@ -1120,7 +1120,28 @@ async function openAccess() {
 }
 async function refreshAccess() {
   const data = await account('summary').catch(() => null);
-  if (overlay?.kind === 'access') { overlay.data = data; renderOverlay(); }
+  const members = data?.admin ? await account('members').catch(() => null) : null;
+  if (overlay?.kind === 'access') { overlay.data = data; overlay.members = members?.members || null; renderOverlay(); }
+}
+const inviteURL = (link) => `${location.origin}/#invite=${link}`;
+// The admin's list of co-workers' accounts: invite by link, a new link (to join, or a new
+// password), turn off and on. Each account's data is its own; the admin doesn't see it.
+function membersHTML(a) {
+  const list = a.members || [];
+  const row = (m) => {
+    const state = m.disabled ? 'Turned off' : !m.joined ? (m.invite_open ? `Invited, link works until ${shortDay(new Date(m.invite_expires * 1000).toISOString().slice(0, 10))}` : 'Invite expired') : `${m.two_step ? 'Two-step on · ' : ''}${m.seen ? `last used ${ago(m.seen)}` : 'not used yet'}`;
+    return `<div class="formline"><span class="k">${ic(m.disabled ? 'ban' : 'smile', 's13')} ${esc(m.name || m.label)}${m.name && m.name !== m.label ? ` <span class="hint">(${esc(m.label)})</span>` : ''}<br><span class="hint">${state}</span></span>
+      <span class="acc-buttons">${m.disabled ? '' : `<button class="btn small" data-act="mem-link" data-id="${m.id}" title="${m.joined ? 'A link to choose a new password' : 'A new invite link'}">${ic('link', 's13')}${m.joined ? 'Reset link' : 'New link'}</button>`}
+      <button class="btn small ${m.disabled ? '' : 'danger'}" data-act="mem-disable" data-id="${m.id}" data-v="${m.disabled ? '' : '1'}">${m.disabled ? 'Turn on' : 'Turn off'}</button></span></div>`;
+  };
+  return `<div class="settings-title">Accounts</div>
+    <div class="settings-group">
+      <div class="formline"><span class="k hint">Invite co-workers to their own OpenBoard on this server: their own projects, login, two-step sign-in, app tokens, share links and reminders. You don’t see their work, and they don’t see yours.</span></div>
+      ${a.invited ? `<div class="formline acc-form"><span class="hint">Send <b>${esc(a.invited.label)}</b> this link${a.invited.reset ? ' to choose a new password' : ''}. It works once, for ${7} days.</span>
+        <div style="display:flex;gap:6px"><input class="field" readonly value="${esc(inviteURL(a.invited.link))}" style="font-family:"JetBrains Mono", monospace;font-size:12px" data-keep="mem-link"><button class="btn small" data-act="mem-copy">${ic('copy', 's13')}Copy</button></div></div>` : ''}
+      ${list.map(row).join('')}
+      <div class="formline"><span class="k"></span><button class="btn small" data-act="mem-invite">${ic('plus', 's13')}Invite someone…</button></div>
+    </div>`;
 }
 
 function accessHTML() {
@@ -1172,7 +1193,8 @@ function accessHTML() {
           <div style="display:flex;gap:6px"><input class="field" readonly value="${esc(a.made.token)}" style="font-family:"JetBrains Mono", monospace;font-size:12px" data-keep="acc-made"><button class="btn small" data-act="acc-copy">${ic('copy', 's13')}Copy</button></div></div>` : ''}
         ${d.tokens.map((t) => `<div class="formline"><span class="k">${ic('key-round', 's13')} ${esc(t.name)}<br><span class="hint">made ${ago(t.created)}${t.used ? `, last used ${ago(t.used)}` : ', never used'}</span></span><button class="btn small danger" data-act="acc-revoke" data-id="${t.id}">Revoke</button></div>`).join('')}
         <div class="formline"><span class="k"></span><button class="btn small" data-act="acc-new-token">${ic('plus', 's13')}New token…</button></div>
-      </div>`;
+      </div>
+      ${d.admin ? membersHTML(a) : ''}`;
   }
   return `<div class="sheet" role="dialog" aria-label="Sign-in and security">
     <div class="sheet-head">${ic('shield-check')}<h2>Sign-in and security</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
@@ -1232,6 +1254,26 @@ const accessActions = {
     const made = name ? await account('create_token', { name }).catch(() => null) : null;
     await openAccess();
     if (made && overlay?.kind === 'access') { overlay.made = made; renderOverlay(); }
+  },
+  'mem-invite': async () => {
+    const label = await ask('Invite someone', { placeholder: 'Their name', text: 'They get a link to choose their own user name and password.', ok: 'Make link' });
+    const made = label ? await account('invite', { label }).catch(() => null) : null;
+    await openAccess();
+    if (made && overlay?.kind === 'access') { overlay.invited = { label, link: made.invite }; renderOverlay(); }
+  },
+  'mem-link': async (el) => {
+    const m = overlay.members.find((x) => x.id === el.dataset.id);
+    const made = await account('reinvite', { id: el.dataset.id }).catch(() => null);
+    await refreshAccess();
+    if (made && overlay?.kind === 'access') { overlay.invited = { label: m.name || m.label, link: made.invite, reset: !!m.joined }; renderOverlay(); }
+  },
+  'mem-copy': () => { navigator.clipboard?.writeText(inviteURL(overlay.invited.link)).then(() => toast('Copied'), () => $('#overlay [data-keep="mem-link"]')?.select()); },
+  'mem-disable': async (el) => {
+    const m = overlay.members.find((x) => x.id === el.dataset.id);
+    const off = !!el.dataset.v;
+    if (off && !(await ask(`Turn off ${m.name || m.label}?`, { text: 'They’re signed out, their tokens and links stop working, and their reminders stop. Their data is kept, and Turn on brings it all back.', ok: 'Turn off', danger: true, input: false }))) return openAccess();
+    await account('set_disabled', { id: m.id, disabled: off ? 'true' : 'false' }).catch(() => {});
+    openAccess();
   },
   'acc-copy': () => { navigator.clipboard?.writeText(overlay.made.token).then(() => toast('Copied'), () => $('#overlay [data-keep="acc-made"]')?.select()); },
   'acc-revoke': async (el) => {
@@ -3451,7 +3493,7 @@ function showLogin(mode) {
       ${field('password', 'New password', 'password', 'new-password', 'required minlength="10"')}
       ${field('again', 'New password again', 'password', 'new-password', 'required')}
       <button class="btn primary" style="height:34px">${mode === 'reset' ? 'Save and sign in' : 'Create login'}</button>
-      ${mode === 'reset' ? '<button type="button" class="linkish" data-mode="login">Back to sign in</button>' : ''}`,
+      ${mode === 'reset' ? '<p class="hint">Not the admin? Ask them for a new link: it lets you choose a new password.</p><button type="button" class="linkish" data-mode="login">Back to sign in</button>' : ''}`,
     token: `<p>Enter the access token set on your server (OPENBOARD_TOKEN).</p>
       ${field('token', 'Access token', 'password', 'current-password', 'required autofocus')}
       <button class="btn primary" style="height:34px">Sign in</button>`,
@@ -3483,6 +3525,50 @@ function showLogin(mode) {
   };
 }
 
+// The page an invite link opens: a co-worker picks a user name and password for their own
+// OpenBoard; a link for an account that already joined sets a new password.
+async function showInvite(link) {
+  $('.login')?.remove();
+  const check = await postJSON('/api/invite', { invite: link, check: true }).catch(() => null);
+  const info = check?.ok ? await check.json().catch(() => null) : null;
+  const box = document.createElement('div');
+  box.className = 'login';
+  const field = (name, placeholder, type, auto, extra = '') => `<input class="field" type="${type}" name="${name}" placeholder="${placeholder}" autocomplete="${auto}" autocapitalize="off" spellcheck="false" ${extra}>`;
+  const body = !info
+    ? `<p>${check ? 'This invite link has expired or was replaced. Ask whoever sent it for a new one.' : 'The server can’t be reached.'}</p><button type="button" class="btn" style="height:34px" data-go="login">Go to sign in</button>`
+    : info.reset
+      ? `<p>Choose a new password for <b>${esc(info.name)}</b> (10 characters or more). Other browsers get signed out, and two-step sign-in turns off until you set it up again.</p>
+        ${field('password', 'New password', 'password', 'new-password', 'required minlength="10" autofocus')}
+        ${field('again', 'New password again', 'password', 'new-password', 'required')}
+        <button class="btn primary" style="height:34px">Save and sign in</button>`
+      : `<p>Welcome${info.label ? `, ${esc(info.label)}` : ''}. This is your own OpenBoard: your projects and work items are yours alone. Choose a user name and a password (10 characters or more).</p>
+        ${field('name', 'User name', 'text', 'username', 'required autofocus')}
+        ${field('password', 'Password', 'password', 'new-password', 'required minlength="10"')}
+        ${field('again', 'Password again', 'password', 'new-password', 'required')}
+        <button class="btn primary" style="height:34px">Create my account</button>`;
+  box.innerHTML = `<form><img src="/icon.svg" alt=""><h1>OpenBoard</h1>${body}<p class="err" role="alert" style="color:var(--red);min-height:16px"></p></form>`;
+  document.body.append(box);
+  document.getElementById('app').classList.remove('loading');
+  applyTheme(null);
+  const form = box.querySelector('form');
+  const err = box.querySelector('.err');
+  const leave = () => { history.replaceState(null, '', location.pathname); box.remove(); start(); };
+  box.querySelector('[data-go]')?.addEventListener('click', leave);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!info) return leave();
+    const v = Object.fromEntries(new FormData(form));
+    if (v.password !== v.again) { err.textContent = 'The two passwords don’t match.'; return; }
+    const button = form.querySelector('.btn.primary');
+    button.disabled = true;
+    const response = await postJSON('/api/invite', { invite: link, name: v.name || '', password: v.password }).catch(() => null);
+    button.disabled = false;
+    if (response?.ok) return leave();
+    const answer = await response?.json().catch(() => ({})) || { error: 'The server can’t be reached.' };
+    err.textContent = answer.error || 'That didn’t work.';
+  };
+}
+
 // A reminder on the phone opens /#today or /#review.
 function route() {
   const hash = location.hash.slice(1);
@@ -3500,9 +3586,11 @@ function route() {
   if (hash === 'review') openReview(0);
   history.replaceState(null, '', location.pathname);
 }
-addEventListener('hashchange', () => { if (D) route(); });
+addEventListener('hashchange', () => { if (location.hash.startsWith('#invite=')) showInvite(decodeURIComponent(location.hash.slice(8))); else if (D) route(); });
 
 async function start() {
+  // An invite link from the admin (/#invite=…): join, or set a new password.
+  if (location.hash.startsWith('#invite=')) return showInvite(decodeURIComponent(location.hash.slice(8)));
   session = await fetch('/api/session').then((r) => r.json()).catch(() => ({}));
   if (session.token_required && !session.signed_in) return showLogin();
   await load();

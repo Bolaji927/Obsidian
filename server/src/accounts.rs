@@ -63,6 +63,9 @@ pub struct Data {
 
 pub struct Accounts {
     path: PathBuf,
+    /// The account's id, empty for the admin's: it starts the account's app tokens
+    /// (`obt_<id>_…`) and cookies (`<id>.…`), so the server knows whose they are.
+    pub prefix: String,
     pub data: Mutex<Data>,
     /// A secret waiting for its first code while two-step sign-in is being set up.
     pub pending_totp: Mutex<Option<String>>,
@@ -124,9 +127,31 @@ pub fn dummy_hash() -> &'static str {
 
 impl Accounts {
     pub fn open(path: PathBuf) -> Accounts {
+        Accounts::open_for(path, "")
+    }
+
+    /// A co-worker's account, `prefix` being its id.
+    pub fn open_for(path: PathBuf, prefix: &str) -> Accounts {
         let data =
             std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        Accounts { path, data: Mutex::new(data), pending_totp: Mutex::new(None), limiter: Limiter::default() }
+        Accounts {
+            path,
+            prefix: prefix.to_string(),
+            data: Mutex::new(data),
+            pending_totp: Mutex::new(None),
+            limiter: Limiter::default(),
+        }
+    }
+
+    /// The user name, if the account has a login.
+    pub fn name(&self) -> Option<String> {
+        self.data.lock().unwrap().user.as_ref().map(|u| u.name.clone())
+    }
+
+    /// When a browser or app last used the account, if ever.
+    pub fn last_seen(&self) -> Option<i64> {
+        let data = self.data.lock().unwrap();
+        data.sessions.iter().map(|s| s.seen).chain(data.tokens.iter().filter_map(|t| t.used)).max()
     }
 
     pub fn has_user(&self) -> bool {
@@ -194,7 +219,11 @@ impl Accounts {
 
     /// Makes an app token; the value is shown once and only its hash is kept.
     pub fn create_token(&self, name: &str) -> (AppToken, String) {
-        let value = format!("obt_{}", hex(&random_bytes::<24>()));
+        let value = if self.prefix.is_empty() {
+            format!("obt_{}", hex(&random_bytes::<24>()))
+        } else {
+            format!("obt_{}_{}", self.prefix, hex(&random_bytes::<24>()))
+        };
         let token = AppToken {
             id: hex(&random_bytes::<8>()),
             name: name.to_string(),

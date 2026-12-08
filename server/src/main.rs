@@ -1,4 +1,5 @@
-//! OpenBoard sync server: one data file, the OpenBoard core over HTTP, and the web app built in.
+//! OpenBoard sync server: the OpenBoard core over HTTP, and the web app built in. One data file for
+//! the admin, and one for each co-worker's account (`members.rs`), all under one data folder.
 //!
 //! Every device (the web app in a browser or on a phone, later the desktop app) talks to this server,
 //! so they all see the same work items. Open pages get a live event when anything changes, including
@@ -19,6 +20,7 @@ mod assets;
 mod auth;
 mod backup;
 mod mcp;
+mod members;
 mod reminders;
 mod shares;
 
@@ -32,10 +34,12 @@ use axum::routing::{get, post};
 use openboard_core::ProjectStore;
 use tokio::sync::watch;
 
-pub struct Shared {
+/// One account's data: the admin's (id "") or a co-worker's. Requests see only their own.
+pub struct Workspace {
+    /// Empty for the admin's.
+    pub id: String,
     pub store: Arc<ProjectStore>,
     pub store_path: String,
-    pub token: Option<String>,
     /// The login, browser sessions and app tokens (auth.json next to the data file).
     pub accounts: accounts::Accounts,
     /// Read-only links to boards (shares.json next to the data file).
@@ -43,12 +47,74 @@ pub struct Shared {
     /// Goes up by one for every change, ours or another program's. Pages reload when it moves.
     pub revision: AtomicI64,
     pub changes: watch::Sender<i64>,
+    /// SQLite's data_version when last looked at, to notice other programs' writes.
+    seen_version: AtomicI64,
 }
 
-impl Shared {
+impl Workspace {
+    pub fn open(id: &str, store_path: &std::path::Path) -> Result<Arc<Workspace>, String> {
+        let path = store_path.to_string_lossy().to_string();
+        let store = ProjectStore::open(path.clone()).map_err(|error| format!("can't open {path}: {error}"))?;
+        let (changes, _) = watch::channel(0);
+        Ok(Arc::new(Workspace {
+            id: id.to_string(),
+            seen_version: AtomicI64::new(store.data_version().unwrap_or(0)),
+            store,
+            accounts: accounts::Accounts::open_for(store_path.with_file_name("auth.json"), id),
+            shares: shares::Shares::open(store_path.with_file_name("shares.json")),
+            store_path: path,
+            revision: AtomicI64::new(0),
+            changes,
+        }))
+    }
+
     pub fn changed(&self) {
         let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
         self.changes.send_replace(revision);
+    }
+}
+
+pub type Ws = Arc<Workspace>;
+
+pub struct Shared {
+    pub token: Option<String>,
+    /// The admin's data, where the server kept it before there were accounts.
+    pub owner: Ws,
+    /// Co-workers' accounts (members.json and accounts/ in the data folder).
+    pub members: members::Members,
+}
+
+impl Shared {
+    /// The workspace of an account id ("" is the admin's); none for an account turned off.
+    pub fn workspace(&self, id: &str) -> Option<Ws> {
+        if id.is_empty() {
+            return Some(self.owner.clone());
+        }
+        let member = self.members.get(id)?;
+        if member.disabled {
+            return None;
+        }
+        self.members.workspace(id)
+    }
+
+    /// The admin's workspace and every co-worker's that is on.
+    pub fn all(&self) -> Vec<Ws> {
+        let mut all = vec![self.owner.clone()];
+        all.extend(self.members.active());
+        all
+    }
+
+    /// Whether a user name is taken by another account (any case).
+    pub fn name_taken(&self, name: &str, except: &str) -> bool {
+        let name = name.trim();
+        let list = self.members.list.lock().unwrap().clone();
+        let mut accounts: Vec<(String, Option<String>)> = vec![(String::new(), self.owner.accounts.name())];
+        for member in list.iter().filter(|m| m.joined.is_some()) {
+            accounts.push((member.id.clone(), self.members.workspace(&member.id).and_then(|w| w.accounts.name())));
+        }
+        accounts
+            .iter()
+            .any(|(id, taken)| id != except && taken.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(name)))
     }
 }
 
@@ -77,14 +143,14 @@ fn main() {
     if let Some(folder) = store_path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    let store_path = store_path.to_string_lossy().to_string();
-    let store = match ProjectStore::open(store_path.clone()) {
-        Ok(store) => store,
+    let owner = match Workspace::open("", &store_path) {
+        Ok(owner) => owner,
         Err(error) => {
-            eprintln!("openboard-server: can't open {store_path}: {error}");
+            eprintln!("openboard-server: {error}");
             std::process::exit(1);
         }
     };
+    let members = members::Members::open(store_path.parent().unwrap_or(std::path::Path::new(".")));
     let token = std::env::var("OPENBOARD_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let listen: SocketAddr = std::env::var("OPENBOARD_LISTEN")
         .ok()
@@ -97,11 +163,8 @@ fn main() {
         });
     let backups = std::env::var("OPENBOARD_BACKUPS").map(|v| v != "0").unwrap_or(true);
 
-    let accounts_path = std::path::Path::new(&store_path).with_file_name("auth.json");
-    let accounts = accounts::Accounts::open(accounts_path);
-    let shares = shares::Shares::open(std::path::Path::new(&store_path).with_file_name("shares.json"));
     let public = std::env::var("OPENBOARD_PUBLIC").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    if public && token.is_none() && !accounts.has_user() {
+    if public && token.is_none() && !owner.accounts.has_user() {
         eprintln!(
             "openboard-server: OPENBOARD_PUBLIC is on but there is no OPENBOARD_TOKEN and no login, so anyone \
              on the internet could use it. Set OPENBOARD_TOKEN."
@@ -109,8 +172,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let (changes, _) = watch::channel(0);
-    let shared = Arc::new(Shared { store, store_path, token, accounts, shares, revision: AtomicI64::new(0), changes });
+    let shared = Arc::new(Shared { token, owner, members });
 
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     runtime.block_on(serve(shared, listen, backups));
@@ -121,16 +183,19 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
     // SQLite's data_version on our connection; turn those into change events too.
     let watcher = shared.clone();
     tokio::spawn(async move {
-        let mut last = watcher.store.data_version().unwrap_or(0);
         let mut tick = tokio::time::interval(Duration::from_millis(750));
         loop {
             tick.tick().await;
-            let store = watcher.store.clone();
-            let version = tokio::task::spawn_blocking(move || store.data_version().unwrap_or(0)).await.unwrap_or(last);
-            if version != last {
-                last = version;
-                watcher.changed();
-            }
+            let all = watcher.all();
+            let _ = tokio::task::spawn_blocking(move || {
+                for workspace in all {
+                    let version = workspace.store.data_version().unwrap_or(0);
+                    if workspace.seen_version.swap(version, Ordering::SeqCst) != version {
+                        workspace.changed();
+                    }
+                }
+            })
+            .await;
         }
     });
 
@@ -142,8 +207,8 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
             let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
             loop {
                 tick.tick().await;
-                let shared = backup.clone();
-                let _ = tokio::task::spawn_blocking(move || backup::run_if_due(&shared)).await;
+                let all = backup.all();
+                let _ = tokio::task::spawn_blocking(move || all.iter().for_each(|w| backup::run_if_due(w))).await;
             }
         });
     }
@@ -159,6 +224,7 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
         .route("/logout", post(auth::logout))
         .route("/setup", post(auth::setup))
         .route("/account", post(auth::account))
+        .route("/invite", post(auth::invite))
         .route("/shares", post(shares::manage))
         .route("/share/{token}", get(shares::data))
         .route("/share/{token}/events", get(shares::events))
@@ -180,8 +246,8 @@ async fn serve(shared: AppState, listen: SocketAddr, backups: bool) {
     };
     println!(
         "OpenBoard server on http://{listen} — data: {} — {}",
-        shared.store_path,
-        if shared.accounts.has_user() {
+        shared.owner.store_path,
+        if shared.owner.accounts.has_user() {
             "sign-in required"
         } else if shared.token.is_some() {
             "token required (open it in a browser to create your login)"
@@ -234,6 +300,9 @@ Environment:
                       password with it, or send it as a bearer token from apps and agents
   OPENBOARD_PUBLIC    1 when it's on the public internet: refuses to start without a token or login
   OPENBOARD_BACKUPS   0 turns off the daily JSON backup in <data folder>/Backups
+
+Co-workers get their own accounts, each with its own data, by invite from the admin (Settings ›
+Security › Accounts); theirs live in <data folder>/accounts/.
 
 Open http://<host>:7420 in a browser. The `openboard` command works on the same data file, and the
 web app shows its changes within a second.";

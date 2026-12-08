@@ -12,12 +12,12 @@
 //! shows a change within a second.
 
 use axum::Json;
-use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use crate::AppState;
+use crate::Ws;
+use axum::Extension;
 
 /// The tools that only read; any other call may have changed something.
 const READS: &[&str] = &[
@@ -49,7 +49,7 @@ fn foreign_origin(headers: &HeaderMap) -> bool {
     origin.split_once("://").map(|(_, rest)| rest.trim_end_matches('/')) != Some(host)
 }
 
-pub async fn post(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+pub async fn post(Extension(state): Extension<Ws>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     if foreign_origin(&headers) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Requests from other sites aren't allowed." })))
             .into_response();

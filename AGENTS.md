@@ -89,7 +89,8 @@ Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `
 
 An OpenBoard server (`openboard-server`) serves the same tools over HTTP at `/api/mcp`, on the data
 every synced device shares: `claude mcp add --transport http openboard https://<server>/api/mcp
---header "Authorization: Bearer <token>"`. They take the same fields as the command, in snake_case (`append_notes`,
+--header "Authorization: Bearer <token>"`. A server can hold co-workers' accounts too: an app token
+works on its own account's data only. They take the same fields as the command, in snake_case (`append_notes`,
 `add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
