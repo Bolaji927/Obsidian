@@ -62,6 +62,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.4" date="2026-12-08">
+      <description>
+        <p>Add to calendar: save one work item as an .ics event to open in your work calendar, all day on its due date or at a time, with an optional reminder. In the task panel, with Ctrl Shift C, or from search.</p>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-08">
       <description>
         <p>Notes show formatted in the task panel: headings, bold, italic, links, lists, quotes, code blocks, and checklists you can tick with a click. Click the notes or the pencil to edit them.</p>

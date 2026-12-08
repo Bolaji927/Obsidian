@@ -1824,3 +1824,129 @@ export component CalendarExportSheet inherits Rectangle {
         }
     }
 }
+
+// Add to calendar: one work item as an .ics event to open in a work calendar.
+export component EventSheet inherits Rectangle {
+    Scrim {
+        dismissed => { App.event-open = false; }
+    }
+
+    Sheet {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 4;
+        width: min(460px, parent.width - 60px);
+        title: "Add to calendar";
+        close => { App.event-open = false; }
+        Text {
+            text: App.event-title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            FieldLabel {
+                text: App.event-dated ? "Day (the due date)" : "Day";
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                InlineField {
+                    width: 150px;
+                    text <=> App.event-day;
+                    placeholder: "YYYY-MM-DD";
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            FieldLabel {
+                text: "When";
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                Segmented {
+                    width: 220px;
+                    options: ["All day", "At a time"];
+                    selected <=> App.event-when;
+                }
+            }
+        }
+
+        if App.event-when == 1: HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            VerticalLayout {
+                spacing: 5px;
+                FieldLabel {
+                    text: "Starts";
+                }
+
+                InlineField {
+                    width: 100px;
+                    text <=> App.event-start;
+                    placeholder: "09:00";
+                }
+            }
+
+            VerticalLayout {
+                spacing: 5px;
+                FieldLabel {
+                    text: "Length";
+                }
+
+                InlineField {
+                    width: 120px;
+                    text <=> App.event-length;
+                    placeholder: "1h";
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 5px;
+            FieldLabel {
+                text: "Reminder";
+            }
+
+            Segmented {
+                options: ["None", "At start", "1 hour before", "1 day before"];
+                selected <=> App.event-reminder;
+            }
+        }
+
+        Check {
+            text: "Start the title with the id";
+            checked: App.event-include-id;
+            toggled(on) => { App.event-include-id = on; }
+        }
+
+        if App.event-error != "": Text {
+            text: App.event-error;
+            color: Theme.red;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                clicked => { App.event-open = false; }
+            }
+
+            Button {
+                text: "Save .ics";
+                prominent: true;
+                has-icon: true;
+                icon: Icons.calendar-plus;
+                clicked => { Api.event-save(); }
+            }
+        }
+    }
+}

@@ -28,6 +28,7 @@ const READS: &[&str] = &[
     "list_templates",
     "export_markdown",
     "export_calendar",
+    "export_event",
     "get_today",
     "weekly_review",
     "get_calendar",

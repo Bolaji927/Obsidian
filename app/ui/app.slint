@@ -15,7 +15,7 @@ import { TodayPage, CheckinSheet, ReviewSheet } from "today.slint";
 import { CalendarPage, TimePage } from "calendar.slint";
 import { HomePage, PageHeader, WorkItemsPage, OverviewPage, ModulesPage, LabelsPage, ArchivePage } from "pages.slint";
 import { TaskPanel } from "panel.slint";
-import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, CalendarExportSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
+import { SearchPalette, NewTaskSheet, NewProjectSheet, ThemeEditor, SettingsSheet, MarkdownSheet, CalendarExportSheet, EventSheet, ConfirmDialog, ClashSheet, Toast } from "sheets.slint";
 
 export { App, Api, Theme, Drag, Icons }
 
@@ -73,7 +73,7 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     // When a sheet, palette, rename field or the task panel goes away with the keyboard focus, the
     // focus comes back here so shortcuts keep working.
-    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.calexp-open || App.checkin-open || App.review-open || App.clashes.length > 0 || App.confirm-text != "";
+    property <bool> overlay: App.search-open || App.new-task-open || App.new-project-open || App.theme-open || App.settings-open || App.markdown-open || App.calexp-open || App.event-open || App.checkin-open || App.review-open || App.clashes.length > 0 || App.confirm-text != "";
     changed overlay => {
         if !overlay {
             keys.focus();
@@ -171,6 +171,10 @@ export component MainWindow inherits Window {
                 } else if self.action == "theme" {
                     if App.project-index >= 0 {
                         App.theme-open = true;
+                    }
+                } else if self.action == "add-to-calendar" {
+                    if App.selected-task != "" {
+                        Api.open-event(App.selected-task);
                     }
                 } else if self.action == "rename" {
                     if App.selected-task != "" {
@@ -342,6 +346,7 @@ export component MainWindow inherits Window {
     if App.settings-open: SettingsSheet { }
     if App.markdown-open: MarkdownSheet { }
     if App.calexp-open: CalendarExportSheet { }
+    if App.event-open: EventSheet { }
     if App.checkin-open: CheckinSheet { }
     if App.review-open: ReviewSheet { }
     if App.confirm-text != "": ConfirmDialog { }

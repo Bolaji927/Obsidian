@@ -38,6 +38,7 @@ pub const ACTIONS: &[Action] = &[
     action("next-lane", "Move to the next lane", "Work item", &["Ctrl+]"]),
     action("previous-lane", "Move to the previous lane", "Work item", &["Ctrl+["]),
     action("rename", "Rename", "Work item", &["Ctrl+Shift+R"]),
+    action("add-to-calendar", "Add to calendar (.ics)", "Work item", &["Ctrl+Shift+C"]),
     action("sidebar", "Show or hide the sidebar", "View", &["Ctrl+S", "Ctrl+\\"]),
     action("page-frame", "Page frame on or off", "View", &["Ctrl+Alt+F"]),
     action("theme", "Edit project theme", "View", &["Ctrl+Shift+T"]),

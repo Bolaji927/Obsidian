@@ -358,6 +358,25 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "export_event",
+        description: "One work item as a calendar event (.ics), to add to a work calendar like Outlook, Google, or Apple Calendar: all day on its due date by default, or at a start time for a length (the estimate, or an hour). Returns the file's text and a file name; nothing is changed. Adding the same item again updates its event in calendars that follow event ids.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Work item id, like WEB-12" },
+                    "day": { "type": "string", "description": "YYYY-MM-DD; the due date by default (needed when it's TBD or unset)" },
+                    "start": { "type": "string", "description": "HH:MM in the calendar's own time zone; all day when left out" },
+                    "minutes": { "type": "string", "description": "How long, like 1h 30m; the estimate or an hour by default" },
+                    "reminder": { "type": "string", "enum": ["none", "start", "hour", "day"], "description": "When to remind: at the start, an hour before, or a day before" },
+                    "include_id": { "type": "boolean", "description": "Start the title with the id (default true)" },
+                    "link": { "type": "string", "description": "A link back to the work item, for the description" }
+                },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -395,6 +414,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "list_time" => list_time(store, &args),
         "export_timesheet" => export_timesheet(store, &args),
         "export_calendar" => export_calendar(store, &args),
+        "export_event" => export_event(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -915,6 +935,37 @@ fn export_timesheet(store: &ProjectStore, args: &Args) -> Result<Value, CoreErro
     Ok(
         json!({ "project": project.key, "format": if format == TimesheetFormat::Csv { "csv" } else { "markdown" }, "markdown": text }),
     )
+}
+
+fn export_event(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let start = args.text("start").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let minutes = match args.0.get("minutes") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(value) => {
+            let text = value.as_str().unwrap_or("");
+            parse_minutes(text)
+                .map_err(|_| CoreError::invalid(format!("'{text}' isn't a length. Use 45m, 1h 30m, or 1:30.")))?
+        }
+    };
+    let options = crate::ics::EventOptions {
+        day: args.text("day").unwrap_or_default().trim().to_string(),
+        all_day: start.is_none(),
+        start: start.unwrap_or_else(|| "09:00".into()),
+        minutes,
+        reminder: args.text("reminder").map(|r| r.trim().to_ascii_lowercase()).unwrap_or_else(|| "none".into()),
+        include_id: args.0.get("include_id").and_then(Value::as_bool).unwrap_or(true)
+            && !args.0.get("no_id").and_then(Value::as_bool).unwrap_or(false),
+        link: args.text("link").unwrap_or_default().trim().to_string(),
+        now: 0,
+    };
+    let text = crate::ics::event(&task, &context.project.key, &options)?;
+    Ok(json!({
+        "id": format!("{}-{}", context.project.key, task.number),
+        "name": crate::ics::file_name(&task, &context.project.key),
+        "ics": text,
+    }))
 }
 
 fn export_calendar(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -1474,7 +1525,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             let key = name.replace('-', "_");
             match key.as_str() {
                 "all" | "top" | "yes" | "archived" | "checklist" | "no_tbd" | "no_undated" | "no_progress"
-                | "front_matter" | "remove" | "undated" | "empty_days" | "portrait" | "letter" => {
+                | "front_matter" | "remove" | "undated" | "empty_days" | "portrait" | "letter" | "no_id" => {
                     options.insert(key, json!(true));
                 }
                 "no_done" => {
@@ -1691,6 +1742,14 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 );
             }
             "export_calendar"
+        }
+        "event" => {
+            need(
+                1,
+                "event <ID> [--day D] [--start HH:MM] [--minutes 1h] [--reminder none|start|hour|day] [--no-id] [--link URL] [--out FILE.ics]",
+            )?;
+            options.insert("id".into(), json!(positional[0]));
+            "export_event"
         }
         "archive" | "restore" => {
             need(1, &format!("{command} <ID>"))?;
@@ -2145,6 +2204,7 @@ mod tests {
                 "list_time",
                 "export_timesheet",
                 "export_calendar",
+                "export_event",
                 "archive_task",
                 "restore_task"
             ]
@@ -2316,5 +2376,45 @@ mod tests {
         ] {
             assert!(run(&store, "export_calendar", bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn agents_export_an_event() {
+        let store = store();
+        let task = run(
+            &store,
+            "create_task",
+            json!({ "project": "WEB", "title": "Launch day", "due": "2026-12-10", "notes": "Ship it", "estimate": "2h" }),
+        )
+        .unwrap();
+        let id = task["id"].as_str().unwrap().to_string();
+        let all_day = run(&store, "export_event", json!({ "id": id })).unwrap();
+        let text = all_day["ics"].as_str().unwrap();
+        assert!(text.contains("DTSTART;VALUE=DATE:20261210"), "{text}");
+        assert!(text.contains(&format!("SUMMARY:{id} Launch day")), "{text}");
+        assert!(text.contains("Ship it"), "{text}");
+        assert_eq!(all_day["name"], format!("{id} Launch day.ics"));
+        let timed =
+            run(&store, "export_event", json!({ "id": id, "start": "14:00", "reminder": "hour", "include_id": false }))
+                .unwrap();
+        let text = timed["ics"].as_str().unwrap();
+        assert!(text.contains("DTSTART:20261210T140000"), "{text}");
+        assert!(text.contains("DTEND:20261210T160000"), "{text}");
+        assert!(text.contains("SUMMARY:Launch day"), "{text}");
+        assert!(text.contains("BEGIN:VALARM"), "{text}");
+        let undated = run(&store, "create_task", json!({ "project": "WEB", "title": "Someday" })).unwrap();
+        assert!(run(&store, "export_event", json!({ "id": undated["id"] })).is_err());
+        assert!(run(&store, "export_event", json!({ "id": undated["id"], "day": "2026-12-12" })).is_ok());
+        assert!(run(&store, "export_event", json!({ "id": id, "reminder": "week" })).is_err());
+        assert!(run(&store, "export_event", json!({ "id": id, "start": "25:00" })).is_err());
+        let parse = |line: &str| match parse_command(&line.split(' ').map(str::to_string).collect::<Vec<_>>()).unwrap()
+        {
+            Command::Tool(tool, args) => (tool, args),
+            _ => panic!("not a tool"),
+        };
+        assert_eq!(
+            parse("event WEB-1 --start 09:30 --reminder day --no-id"),
+            ("export_event", json!({ "id": "WEB-1", "start": "09:30", "reminder": "day", "no_id": true }))
+        );
     }
 }

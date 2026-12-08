@@ -202,7 +202,7 @@ fn project_glyph(project: &Project) -> (Image, SharedString) {
 }
 
 /// A one-line message for the user from a core error.
-fn describe(error: impl std::fmt::Display) -> String {
+pub(crate) fn describe(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -1721,7 +1721,7 @@ impl State {
 
     pub fn search(&mut self, ui: &MainWindow, query: &str) {
         let mut hits: Vec<(Hit, SearchHit)> = Vec::new();
-        let commands: [(&'static str, &str, Image); 11] = [
+        let mut commands: Vec<(&'static str, &str, Image)> = vec![
             ("new-task", "New work item", crate::ui_icon(ui, "square-pen")),
             ("new-project", "New project", crate::ui_icon(ui, "plus")),
             ("home", "Go to Home", crate::ui_icon(ui, "house")),
@@ -1734,6 +1734,12 @@ impl State {
             ("import", "Import from JSON", crate::ui_icon(ui, "upload")),
             ("archive", "Show archived work items", crate::ui_icon(ui, "archive")),
         ];
+        if self.selected_task.is_some() {
+            commands.insert(
+                0,
+                ("add-to-calendar", "Add the work item to a calendar (.ics)", crate::ui_icon(ui, "calendar-plus")),
+            );
+        }
         let lower = query.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
         let matches = |text: &str| {

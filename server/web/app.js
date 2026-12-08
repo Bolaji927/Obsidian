@@ -645,6 +645,7 @@ function renderPanel() {
   patch(el, `
     <div class="panel-head">${kindIcon(t.kind)}<span class="ref">${esc(ref(t))}</span><span class="grow"></span>
       <button class="btn bare round ${planIds(today()).includes(t.id) ? 'today-on' : ''}" data-act="toggle-today" title="${planIds(today()).includes(t.id) ? 'On today’s plan (D)' : 'Add to today’s plan (D)'}">${ic('sun')}</button>
+      <button class="btn bare round" data-act="add-to-calendar" title="Add to calendar (.ics)">${ic('calendar-plus')}</button>
       <button class="btn bare round" data-act="task-menu" title="More">${ic('ellipsis')}</button>
       <button class="btn bare round" data-act="close-panel" title="Close (Esc)">${ic(phone() ? 'chevron-down' : 'x')}</button></div>
     <div class="panel-body" data-scroll="panel-${t.id}">
@@ -826,7 +827,7 @@ function renderOverlay() {
   if (!overlay) { host.innerHTML = ''; return; }
   const html = {
     search: searchHTML, 'new-task': newTaskHTML, project: projectSheetHTML, theme: themeHTML, settings: settingsHTML,
-    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML, review: reviewHTML, calexp: calendarExportHTML,
+    ask: askHTML, projects: projectsHTML, access: accessHTML, share: shareHTML, templates: templatesHTML, markdown: markdownHTML, review: reviewHTML, calexp: calendarExportHTML, event: eventHTML,
   }[overlay.kind]?.();
   if (html == null) return;
   const existing = $('.scrim', host);
@@ -853,6 +854,7 @@ function commands() {
     p && { label: `${p.name} calendar`, icon: 'calendar', run: () => go('calendar') },
     p && { label: `${p.name} timesheet`, icon: 'clock', run: () => go('time') },
     view.task && I.task.get(view.task) && { label: isTiming(view.task) ? 'Stop the timer' : `Start a timer on ${ref(I.task.get(view.task))}`, icon: isTiming(view.task) ? 'square' : 'play', sub: '.', run: () => toggleTimer(view.task) },
+    view.task && I.task.get(view.task) && { label: `Add ${ref(I.task.get(view.task))} to a calendar (.ics)`, icon: 'calendar-plus', run: () => openEvent(view.task) },
     !view.task && I.running && { label: 'Stop the timer', icon: 'square', sub: '.', run: () => stopTimer() },
     (view.page === 'calendar' || view.page === 'calendar-all') && { label: 'Export the calendar month', icon: 'download', run: () => openCalendarExport() },
     { label: 'Undo', icon: 'undo-2', sub: keysText('undo'), run: () => undo(false) },
@@ -1827,6 +1829,7 @@ function taskMenu(anchor, t) {
     { label: pinned ? 'Unpin' : 'Pin to sidebar', icon: pinned ? 'pin-off' : 'pin', act: () => send(pinned ? 'unpin' : 'pin', { kind: 'task', item_id: t.id }) },
     { label: 'Copy id', icon: 'copy', sub: ref(t), act: () => navigator.clipboard?.writeText(ref(t)).then(() => toast(`Copied ${ref(t)}`)) },
     t.status !== 'done' && { label: 'Mark done', icon: 'circle-check-big', sub: keysText('done'), act: () => markDone(t.id) },
+    { label: 'Add to calendar…', icon: 'calendar-plus', sub: keysText('add-to-calendar'), act: () => openEvent(t.id) },
     '-',
     { label: 'Archive', icon: 'archive', act: async () => { remember('archive', [t.id]); await api('archive_task', { id: t.id }).catch(() => null); toast(`Archived ${ref(t)} · ${MOD}Z undoes`); view.task = null; load(); } },
     { label: 'Delete…', icon: 'trash-2', danger: true, act: async () => {
@@ -2102,6 +2105,7 @@ document.addEventListener('input', (e) => {
     case 'log': if (view.task) logDraft(view.task)[el.dataset.k] = v; break;
     case 'draft-notes': overlay.draft.notes = v; break;
     case 'ask': overlay.value = v; break;
+    case 'ev': overlay.o[el.dataset.k] = v; refreshEvent(); break;
     case 'acc': overlay.f[el.dataset.k] = v; break;
     case 'share-name': overlay.draft.name = v; break;
     case 'proj-name': overlay.draft.name = v; break;
@@ -2116,6 +2120,7 @@ document.addEventListener('change', (e) => {
   const el = e.target;
   if (overlay?.kind === 'markdown' && markdownChange(el)) return;
   if (overlay?.kind === 'calexp' && calendarExportChange(el)) return;
+  if (overlay?.kind === 'event' && el.dataset.change === 'ev') { overlay.o[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; refreshEvent(); return; }
   if (overlay?.kind === 'settings' && reminderChange(el)) return;
   switch (el.dataset.change) {
     case 'due': updateTask(view.task, { due_date: el.value || null }); break;
@@ -2687,6 +2692,72 @@ function calendarExportChange(el) {
   return true;
 }
 
+/* ---------- Add to calendar ---------- */
+
+// One work item as an .ics event. The file is made while the sheet shows, so Save hands it over
+// straight from the tap (a phone shares only then).
+function openEvent(id) {
+  const t = I.task.get(id);
+  if (!t) return;
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('openboard.event') || '{}'); } catch { return {}; } })();
+  const dated = isDay(t.due_date);
+  const o = { day: dated ? t.due_date : '', when: 'all', start: saved.start || '09:00', length: t.estimate_minutes ? fmtMin(t.estimate_minutes) : '1h', reminder: saved.reminder || 'none', include_id: saved.include_id ?? true };
+  openOverlay('event', { id, dated, o, text: null, name: null, error: null });
+  refreshEvent();
+}
+let evAsked = 0;
+async function refreshEvent() {
+  const c = overlay;
+  if (c?.kind !== 'event') return;
+  const o = c.o;
+  localStorage.setItem('openboard.event', JSON.stringify({ start: o.start, reminder: o.reminder, include_id: o.include_id }));
+  const asked = ++evAsked;
+  let minutes = 0;
+  if (o.when === 'time' && o.length.trim()) {
+    try { minutes = parseMinutes(o.length) || 0; } catch { minutes = null; }
+    if (minutes == null) { c.error = `'${o.length}' isn’t a length. Use 45m, 1h 30m, or 1:30.`; c.text = null; renderOverlay(); return; }
+  }
+  const options = { day: o.day, all_day: o.when === 'all', start: o.start, minutes, reminder: o.reminder, include_id: o.include_id, link: `${location.origin}/#task=${encodeURIComponent(ref(I.task.get(c.id)) || '')}`, now: 0 };
+  const answer = await api('task_event', { id: c.id, options }).then((a) => ({ a })).catch((e) => ({ e }));
+  if (asked !== evAsked || overlay !== c) return;
+  c.error = answer.e ? answer.e.message || 'The server can’t be reached.' : null;
+  c.text = answer.a?.text ?? null;
+  c.name = answer.a?.name ?? null;
+  renderOverlay();
+}
+function eventHTML() {
+  const c = overlay, o = c.o, t = I.task.get(c.id);
+  if (!t) return '';
+  const seg = (k, options) => `<div class="seg wrap">${options.map(([v, label]) => `<button class="${o[k] === v ? 'on' : ''}" data-act="ev-pick" data-k="${k}" data-v="${v}">${label}</button>`).join('')}</div>`;
+  return `<div class="sheet ev-sheet" role="dialog" aria-label="Add to calendar">
+    <div class="sheet-head">${ic('calendar-plus')}<h2>Add to calendar</h2><button class="btn bare round" data-act="close-overlay">${ic('x')}</button></div>
+    <div class="sheet-body">
+      <p class="ev-title">${esc(ref(t))} ${esc(t.title)}</p>
+      <div class="formrow"><label>${c.dated ? 'Day (the due date)' : 'Day'}</label><input class="field ev-day" type="date" value="${esc(o.day)}" data-change="ev" data-k="day"></div>
+      <div class="formrow"><label>When</label>${seg('when', [['all', 'All day'], ['time', 'At a time']])}</div>
+      ${o.when === 'time' ? `<div class="ev-row"><div class="formrow"><label>Starts</label><input class="field" type="time" value="${esc(o.start)}" data-change="ev" data-k="start"></div>
+        <div class="formrow"><label>Length</label><input class="field" value="${esc(o.length)}" placeholder="1h" data-input="ev" data-k="length" data-keep="ev-length" autocomplete="off"></div></div>` : ''}
+      <div class="formrow"><label>Reminder</label>${seg('reminder', [['none', 'None'], ['start', 'At start'], ['hour', '1 hour before'], ['day', '1 day before']])}</div>
+      <label class="check"><input type="checkbox" ${o.include_id ? 'checked' : ''} data-change="ev" data-k="include_id">Start the title with the id</label>
+      ${c.error ? `<p class="hint" style="color:var(--red)">${esc(c.error)}</p>` : `<p class="hint">The notes and a link back go in the event. Adding it again updates the same event.${phone() ? ' Save opens the share sheet: choose your calendar app.' : ''}</p>`}
+    </div>
+    <div class="sheet-foot"><span class="grow"></span><button class="btn" data-act="close-overlay">Cancel</button><button class="btn primary" data-act="ev-save" ${c.text ? '' : 'disabled'}>${ic('calendar-plus', 's13')}Save .ics</button></div>
+  </div>`;
+}
+Object.assign(A, {
+  'add-to-calendar': () => view.task && openEvent(view.task),
+  'ev-pick': (el) => { overlay.o[el.dataset.k] = el.dataset.v; renderOverlay(); refreshEvent(); },
+  'ev-save': async () => {
+    const c = overlay;
+    if (!c?.text) return;
+    // No awaiting before saveFiles: a phone allows sharing only straight after the tap.
+    const saved = await saveFiles([new File([c.text], c.name || 'event.ics', { type: 'text/calendar' })]).catch((e) => { toast(e?.message || 'That didn’t work.', true); return null; });
+    if (!saved) return;
+    toast(`Saved ${c.name}. Open it to add the event to your calendar.`);
+    if (overlay === c) closeOverlay();
+  },
+});
+
 const timeActions = {
   'timer-toggle': () => toggleTimer(view.task),
   'timer-stop': () => stopTimer(),
@@ -2991,6 +3062,7 @@ const SHORTCUTS = [
   ['done', 'Mark done', 'Work item', ['Mod+Enter']],
   ['next-lane', 'Move to the next lane', 'Work item', [']']],
   ['previous-lane', 'Move to the previous lane', 'Work item', ['[']],
+  ['add-to-calendar', 'Add to calendar (.ics)', 'Work item', ['Shift+C']],
   ['sidebar', 'Show or hide the sidebar', 'View', ['Mod+\\']],
 ].map(([id, label, group, keys]) => ({ id, label, group, keys }));
 const FIXED_SHORTCUTS = [['Go to project 1 to 9', 'Alt+1 … 9'], ['Close or cancel', 'Escape']];
@@ -3141,6 +3213,7 @@ document.addEventListener('keydown', (e) => {
     calendar: () => go('calendar-all'), 'next-project': () => step(1), 'previous-project': () => step(-1),
     timer: () => { if (view.task && !isTiming(view.task)) return startTimer(view.task); if (I.running) return stopTimer(); },
     'plan-today': () => view.task && toggleToday(view.task), done: () => view.task && markDone(view.task),
+    'add-to-calendar': () => view.task && openEvent(view.task),
     'next-lane': () => moveSelected(1), 'previous-lane': () => moveSelected(-1), sidebar: () => A['toggle-sidebar'](),
   }[act];
   return run?.();
@@ -3413,6 +3486,14 @@ function showLogin(mode) {
 // A reminder on the phone opens /#today or /#review.
 function route() {
   const hash = location.hash.slice(1);
+  // A calendar event links back to its work item: /#task=WEB-12.
+  if (hash.startsWith('task=')) {
+    const wanted = decodeURIComponent(hash.slice(5)).toUpperCase();
+    const t = D.tasks.find((x) => ref(x).toUpperCase() === wanted);
+    history.replaceState(null, '', location.pathname);
+    if (t) openTask(t.id); else toast(`${wanted} isn’t on this board, or was deleted.`, true);
+    return;
+  }
   if (hash !== 'today' && hash !== 'review') return;
   view.todayOffset = 0;
   go('today');

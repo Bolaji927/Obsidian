@@ -776,6 +776,15 @@ export component TaskPanel inherits Rectangle {
                             active: App.task-planned;
                             clicked => { Api.toggle-today(App.task.id); }
                         }
+                        if !App.task.archived: Button {
+                            text: "Calendar";
+                            has-icon: true;
+                            icon: Icons.calendar-plus;
+                            clicked => {
+                                root.save-notes();
+                                Api.open-event(App.task.id);
+                            }
+                        }
                         Button {
                             text: App.task.pinned ? "Unpin" : "Pin";
                             has-icon: true;

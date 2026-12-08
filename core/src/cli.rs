@@ -60,8 +60,8 @@ fn write_markdown(path: &str, value: &Value) -> i32 {
     if let Some(pages) = value.get("svg").and_then(Value::as_array) {
         return write_pages(path, value, pages);
     }
-    let Some(text) = value.get("markdown").and_then(Value::as_str) else {
-        return fail("--out works with the markdown, timesheet, and calendar-export commands.");
+    let Some(text) = value.get("markdown").or_else(|| value.get("ics")).and_then(Value::as_str) else {
+        return fail("--out works with the markdown, timesheet, calendar-export, and event commands.");
     };
     if let Err(error) = std::fs::write(path, text) {
         return fail(&format!("Couldn't write {path}: {error}"));

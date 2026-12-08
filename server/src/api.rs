@@ -384,6 +384,19 @@ fn run(store: &ProjectStore, op: &str, body: &Value) -> Result<Value, Failure> {
             let a: A = args(body)?;
             json!({ "text": store.timesheet(a.project_id, a.options)? })
         }
+        "task_event" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+                #[serde(default)]
+                options: openboard_core::EventOptions,
+            }
+            let a = args::<A>(body)?;
+            let task = store.task(a.id.clone())?;
+            let key =
+                store.projects(true)?.into_iter().find(|p| p.id == task.project_id).map(|p| p.key).unwrap_or_default();
+            json!({ "text": store.task_event(a.id, a.options)?, "name": openboard_core::event_file_name(&task, &key) })
+        }
         "calendar_export" => {
             #[derive(Deserialize)]
             struct A {

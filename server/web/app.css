@@ -673,3 +673,11 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
   #app.no-sidebar .page-head { padding-left: 52px; }
   #app.no-sidebar #page > .content:first-child > .home { padding-top: 56px; }
 }
+
+/* Add to calendar */
+.ev-sheet { width: min(460px, calc(100vw - 24px)); }
+.ev-sheet .sheet-body { display: flex; flex-direction: column; gap: 12px; }
+.ev-title { margin: 0; font-weight: 600; }
+.ev-day { max-width: 200px; }
+.ev-row { display: flex; gap: 14px; }
+.ev-row .formrow { width: 140px; }

@@ -8,6 +8,7 @@ mod backend;
 mod backup;
 mod calexport;
 mod dates;
+mod event;
 mod icons;
 mod notes;
 mod offline;
@@ -50,6 +51,9 @@ pub fn ui_icon(ui: &MainWindow, name: &str) -> Image {
         "upload" => icons.get_upload(),
         "archive" => icons.get_archive(),
         "package" => icons.get_package(),
+        "calendar" => icons.get_calendar(),
+        "calendar-plus" => icons.get_calendar_plus(),
+        "clock" => icons.get_clock(),
         _ => icons.get_circle(),
     }
 }
@@ -712,6 +716,11 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
                     "export" => state::export_file(s, &ui, false),
                     "import" => state::import_file(s, &ui, false),
                     "archive" if s.destination.is_some() => s.page = 4,
+                    "add-to-calendar" => {
+                        if let Some(id) = s.selected_task.clone() {
+                            s.open_event(&ui, &id);
+                        }
+                    }
                     _ => {}
                 },
             }
@@ -738,6 +747,12 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_calexp_pick, |s, ui, key: SharedString, value: SharedString| {
         s.calexp_pick(&key, &value);
+    });
+    on!(on_open_event, |s, ui, id: SharedString| {
+        s.open_event(&ui, &id);
+    });
+    on!(on_event_save, |s, ui| {
+        s.save_event(&ui);
     });
     on!(on_calexp_save, |s, ui| {
         s.calexp_save(&ui);

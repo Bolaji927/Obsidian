@@ -6,6 +6,7 @@ mod calendar_export;
 pub mod cli;
 mod db;
 mod error;
+mod ics;
 mod markdown;
 mod model;
 pub mod previous;
@@ -21,6 +22,7 @@ pub use calendar_export::{
     CalendarExportFormat, CalendarExportOptions, CalendarSource, Paper, export as calendar_export,
 };
 pub use error::CoreError;
+pub use ics::{EventOptions, event as task_event, file_name as event_file_name};
 pub use markdown::{DETAILS as MARKDOWN_DETAILS, MarkdownOptions, MarkdownPreset};
 pub use model::{
     Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TBD, TaskChange, TaskItem, TaskKind, TaskLabel,

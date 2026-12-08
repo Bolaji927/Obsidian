@@ -56,6 +56,9 @@ openboard calendar-export [WEB…] [--month 2026-12] [--months N] [--format page
               [--show id,project,priority,time] [--no-done] [--no-tbd] [--undated] [--empty-days]
               [--front-matter] [--portrait] [--letter] [--out FILE]
                                                     the month to print (SVG pages) or keep (Markdown)
+openboard event WEB-12 [--day DAY] [--start 14:00] [--minutes 1h] [--reminder none|start|hour|day]
+              [--no-id] [--link URL] [--out FILE.ics]
+                                                    one work item as a calendar event (.ics)
 openboard start WEB-12 [--note …]                   start the timer (the running one stops)
 openboard stop [--note …]                           stop the timer
 openboard log WEB-12 1h30m [--day DAY] [--start 09:00] [--end 10:30] [--note …] [--utc-offset -05:00]
@@ -81,7 +84,7 @@ Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`,
 `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`,
 `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `get_calendar`, `start_timer`,
-`stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `archive_task`,
+`stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `export_event`, `archive_task`,
 `restore_task`.
 
 An OpenBoard server (`openboard-server`) serves the same tools over HTTP at `/api/mcp`, on the data
@@ -125,6 +128,13 @@ an SVG page per month to print (landscape A4 unless `--portrait` or `--letter`; 
 `cal-2026-12.svg` and so on), `grid` is Markdown with a table per month that reads as a calendar in
 Obsidian, and `agenda` is Markdown checklists by week and day. `--show` picks what each item shows:
 `id`, `project`, `priority`, `time`.
+
+`export_event` (the command's `event`) writes one work item as an `.ics` calendar event, to add a major
+item to a work calendar without syncing them all: all day on its due date unless `start` gives a time
+(then `minutes` long, or its estimate, or an hour), on `day` for an item that's TBD or undated. The
+title is "WEB-12 Title" (`include_id: false` leaves out the id), the notes go in the description, and a
+`reminder` can ring at the start, an hour before, or a day before. The event keeps one id, so adding it
+again updates it. Nothing in OpenBoard changes.
 
 ## Templates
 
@@ -181,7 +191,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/markdown.rs` a board as Markdown, grouped by module, with the details picked (`MarkdownOptions`). `src/templates.rs` board and module templates (a `template` table, content as JSON; saved, used, exported in full exports). `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script. `src/time.rs` time entries (one running timer at a time), estimates, `parse_minutes`, and the timesheet (Markdown or CSV). `src/calendar.rs` a month of due dates. `src/calendar_export.rs` the calendar export: an SVG page per month to print, a Markdown grid, or an agenda (`CalendarExportOptions`); the desktop app draws the pages as PNG or PDF with resvg (`app/src/print.rs`), and the web app prints them.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `get_calendar`, `start_timer`, `stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `create_module`, `list_templates`, `save_template`, `create_project_from_template`, `add_template_to_project`, `export_markdown`, `get_today`, `plan_today`, `weekly_review`, `get_calendar`, `start_timer`, `stop_timer`, `log_time`, `list_time`, `export_timesheet`, `export_calendar`, `export_event`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `Sources/OpenBoardCore/` and `Sources/OpenBoardCoreFFI/include/` are generated by `build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
   - Window (`ContentView.swift`): no title bar and no split view. The sidebar and the page sit side by side on one background (sidebar material plus the project theme); the page is a rounded card inset by the page frame (Settings > Appearance, ⌥⌘F), so sidebar and frame read as one surface. The sidebar resizes by its edge (210 to 320 pt) and hides with ⌘S (`model.isSidebarVisible`); hidden, it takes the traffic lights with it and peeks in from the left edge. The selected work item opens in `TaskPanel` (`TaskDetailView.swift`) on the right, on the same background, with Details and History tabs. Title and notes save after a 2 s pause, on Return, on leaving the field, or with the ✓ that shows while they're unsaved; everything else saves at once. The store folds a title or notes change into the previous one to the same field within a minute (`record_text`), so History shows one entry per edit. Replacing the `.sidebar` command group drops groups placed `before: .sidebar`, so the View menu items all live in one `CommandGroup(replacing: .sidebar)`.

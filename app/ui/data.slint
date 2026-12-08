@@ -409,6 +409,18 @@ export global App {
     in-out property <bool> markdown-open: false;
     // The calendar export sheet: format and months as segments, which projects, what to include, and
     // a preview (an image of the first page, or the Markdown).
+    // Add to calendar: one work item as an .ics event.
+    in-out property <bool> event-open: false;
+    in-out property <string> event-task;
+    in-out property <string> event-title;
+    in-out property <string> event-day;
+    in-out property <bool> event-dated;
+    in-out property <int> event-when;
+    in-out property <string> event-start: "09:00";
+    in-out property <string> event-length;
+    in-out property <int> event-reminder;
+    in-out property <bool> event-include-id: true;
+    in-out property <string> event-error;
     in-out property <bool> calexp-open: false;
     in-out property <string> calexp-title;
     in-out property <[MarkdownPick]> calexp-picks;
@@ -556,6 +568,8 @@ export global Api {
     callback export-project();
     callback open-markdown();
     callback open-calendar-export();
+    callback open-event(string);
+    callback event-save();
     callback calexp-choice(string, bool);
     callback calexp-pick(string, string);
     callback calexp-save();

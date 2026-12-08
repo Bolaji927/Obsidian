@@ -274,6 +274,11 @@ Moving from the Mac? Export from the Mac app (File › Export), then
   was and what it became, with the time.
 - **Notes in Markdown**, shown formatted in the task panel: headings, bold, italic, links, lists,
   quotes, code, and `- [ ]` checklists you tick with a click. Click the text or the pencil to edit.
+- **Add to calendar.** Save one work item as an `.ics` event for your work calendar (Outlook, Google,
+  Apple): all day on its due date, or at a time for its estimate, with a reminder if you like, and the
+  notes and a link back in the event. The calendar button in the task panel, Ctrl Shift C, or Ctrl K
+  (in the web app, Shift C or the item's ⋯ menu; on a phone, Save opens the share sheet). Agents use
+  `export_event`, the command `openboard event WEB-12`. Adding an item again updates its event.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
   Labels, Calendar, Time, Archive, then pins and folding sections. Ctrl 1–9 or Ctrl Alt ←/→ switch projects, and the
   window takes the new project's colors.
