@@ -272,6 +272,8 @@ Moving from the Mac? Export from the Mac app (File › Export), then
   modules, and notes. Double-click a title to rename it in place (Ctrl Shift R).
 - **Task panel** beside the board, with Details and **History**: every change to a work item, what it
   was and what it became, with the time.
+- **Notes in Markdown**, shown formatted in the task panel: headings, bold, italic, links, lists,
+  quotes, code, and `- [ ]` checklists you tick with a click. Click the text or the pencil to edit.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
   Labels, Calendar, Time, Archive, then pins and folding sections. Ctrl 1–9 or Ctrl Alt ←/→ switch projects, and the
   window takes the new project's colors.

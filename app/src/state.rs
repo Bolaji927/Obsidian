@@ -16,7 +16,8 @@ use crate::backend::Store;
 use crate::settings::{ACCENTS, Settings};
 use crate::{
     App, CardItem, ChangeItem, IconChoice, LabelItem, LaneChoice, LaneItem, MainWindow, MarkdownChoice, MarkdownPick,
-    MarkdownPresetItem, ModuleItem, PinItem, ProjectItem, SearchHit, ShortcutRow, TaskDetail, TemplateItem, Theme,
+    MarkdownPresetItem, ModuleItem, NoteBlock, PinItem, ProjectItem, SearchHit, ShortcutRow, TaskDetail, TemplateItem,
+    Theme,
 };
 use crate::{dates, icons};
 
@@ -1000,6 +1001,21 @@ impl State {
             r#ref: format!("{}-{}", project.as_ref().map(|p| p.key.as_str()).unwrap_or(""), task.number).into(),
             title: task.title.as_str().into(),
             notes: task.notes.as_str().into(),
+            note_blocks: model(
+                crate::notes::blocks(&task.notes)
+                    .iter()
+                    .map(|b| NoteBlock {
+                        kind: b.kind.into(),
+                        text: crate::notes::styled(b),
+                        plain: b.text.as_str().into(),
+                        indent: b.indent,
+                        checked: b.checked,
+                        marker: b.marker.as_str().into(),
+                        line: b.line,
+                        has_link: b.text.contains("](") || b.text.contains("http://") || b.text.contains("https://"),
+                    })
+                    .collect(),
+            ),
             kind: kind_index(task.kind),
             priority: priority_index(task.priority),
             status: status_index(task.status),

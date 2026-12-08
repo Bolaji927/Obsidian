@@ -137,11 +137,24 @@ export struct Choice {
     checked: bool,
 }
 
+// One block of a work item's notes, shown formatted (see notes.rs).
+export struct NoteBlock {
+    kind: string,
+    text: styled-text,
+    plain: string,
+    indent: int,
+    checked: bool,
+    marker: string,
+    line: int,
+    has-link: bool,
+}
+
 export struct TaskDetail {
     id: string,
     ref: string,
     title: string,
     notes: string,
+    note-blocks: [NoteBlock],
     kind: int,
     priority: int,
     status: int,
@@ -478,6 +491,9 @@ export global Api {
     callback drop-task(string, string, int);
     callback rename-task(string, string);
     callback set-notes(string, string);
+    // Ticks or clears the checklist box on a line of a work item's notes.
+    callback toggle-note-check(string, int);
+    callback open-link(string);
     callback set-kind(string, int);
     callback set-priority(string, int);
     callback set-lane(string, string);

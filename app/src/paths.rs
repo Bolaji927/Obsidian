@@ -78,3 +78,17 @@ pub fn reveal(folder: &std::path::Path) -> bool {
     };
     std::process::Command::new(program).arg(folder).spawn().is_ok()
 }
+
+/// Opens a web or mail link in the default app.
+pub fn open(link: &str) -> bool {
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    command.arg(link).spawn().is_ok()
+}

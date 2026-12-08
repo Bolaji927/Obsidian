@@ -9,6 +9,7 @@ mod backup;
 mod calexport;
 mod dates;
 mod icons;
+mod notes;
 mod offline;
 mod paths;
 mod planner;
@@ -382,6 +383,17 @@ fn wire(ui: &MainWindow, state: &Rc<RefCell<State>>) {
         let title = title.trim().to_string();
         if !title.is_empty() {
             s.edit_task(&ui, &id, |t| t.title = title);
+        }
+    });
+    on!(on_toggle_note_check, |s, ui, id: SharedString, line: i32| {
+        if let Some(notes) = s.find_task(&id).and_then(|t| notes::toggle_check(&t.notes, line.max(0) as usize)) {
+            s.edit_task(&ui, &id, |t| t.notes = notes);
+        }
+    });
+    api.on_open_link(|link| {
+        // Only web and mail links; anything else in notes stays text.
+        if link.starts_with("https://") || link.starts_with("http://") || link.starts_with("mailto:") {
+            paths::open(&link);
         }
     });
     on!(on_set_notes, |s, ui, id: SharedString, notes: SharedString| {

@@ -1,7 +1,7 @@
 import { ScrollView, TextEdit, DatePickerPopup } from "std-widgets.slint";
 import { Theme, Colors } from "theme.slint";
 import { Icons } from "icons.slint";
-import { App, Api, ChangeItem } from "data.slint";
+import { App, Api, ChangeItem, NoteBlock } from "data.slint";
 import { TimeEntryRow } from "calendar.slint";
 import { Icon, ProjectGlyph, Button, IconButton, ValueButton, LabelChip, KindIcon, PriorityIcon, StatusIcon, PopupSurface, MenuRow, MenuSeparator, Segmented, EmptyText, InlineField, ProgressBar } from "components.slint";
 
@@ -120,14 +120,145 @@ component ChangeRow inherits Rectangle {
     }
 }
 
+// Styled text in notes. A click edits the notes, except on text with links, which follow the link.
+component NoteText inherits Rectangle {
+    in property <styled-text> text;
+    in property <length> size: 13px;
+    in property <color> text-color: Theme.text;
+    in property <bool> has-link;
+    callback edit();
+    StyledText {
+        width: 100%;
+        text: root.text;
+        default-font-size: root.size;
+        default-color: root.text-color;
+        link-color: Theme.accent;
+        link-clicked(link) => { Api.open-link(link); }
+    }
+    if !root.has-link: TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { root.edit(); }
+    }
+}
+
+// One block of formatted notes.
+component NoteBlockView inherits VerticalLayout {
+    in property <NoteBlock> block;
+    in property <string> task-id;
+    callback edit();
+    property <length> size: block.kind == "h1" ? 19px : block.kind == "h2" ? 16px : block.kind == "h3" ? 14px : 13px;
+    if block.kind == "gap": Rectangle { height: 6px; }
+    if block.kind == "rule": Rectangle {
+        height: 13px;
+        Rectangle { y: 6px; height: 1px; background: Theme.separator; }
+    }
+    if block.kind == "h1" || block.kind == "h2" || block.kind == "h3" || block.kind == "p": NoteText {
+        text: block.text;
+        size: size;
+        has-link: block.has-link;
+        edit => { root.edit(); }
+    }
+    if block.kind == "bullet" || block.kind == "number": HorizontalLayout {
+        padding-left: block.indent * 16px;
+        spacing: 6px;
+        Text {
+            text: block.marker;
+            width: block.kind == "number" ? 20px : 10px;
+            color: Theme.text-2;
+            font-size: 13px;
+            horizontal-alignment: block.kind == "number" ? right : center;
+        }
+        NoteText {
+            horizontal-stretch: 1;
+            text: block.text;
+            text-color: Theme.text;
+            has-link: block.has-link;
+            edit => { root.edit(); }
+        }
+    }
+    if block.kind == "check": HorizontalLayout {
+        padding-left: block.indent * 16px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            box := Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                background: block.checked ? Theme.accent : touch.has-hover ? Theme.hover : transparent;
+                border-width: block.checked ? 0 : 1.5px;
+                border-color: Theme.text-3;
+                accessible-role: checkbox;
+                accessible-checked: block.checked;
+                accessible-label: block.plain;
+                accessible-action-default => { Api.toggle-note-check(task-id, block.line); }
+                if block.checked: Icon {
+                    source: Icons.check;
+                    size: 11px;
+                    tint: white;
+                    x: 2px;
+                    y: 2px;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Api.toggle-note-check(task-id, block.line); }
+                }
+            }
+        }
+        NoteText {
+            horizontal-stretch: 1;
+            text: block.text;
+            text-color: block.checked ? Theme.text-3 : Theme.text;
+            has-link: block.has-link;
+            edit => { root.edit(); }
+        }
+    }
+    if block.kind == "quote": HorizontalLayout {
+        spacing: 9px;
+        Rectangle { width: 3px; border-radius: 1.5px; background: Theme.separator; }
+        NoteText {
+            horizontal-stretch: 1;
+            text: block.text;
+            text-color: Theme.text-2;
+            has-link: block.has-link;
+            edit => { root.edit(); }
+        }
+    }
+    if block.kind == "code": Rectangle {
+        TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => { root.edit(); }
+        }
+        background: Theme.chip;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.chip-border;
+        HorizontalLayout {
+            padding: 8px;
+            Text {
+                text: block.plain;
+                font-family: "monospace";
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component TaskPanel inherits Rectangle {
     // Notes are saved when they lose focus, when another task opens, or when the panel closes,
     // so the history gets one entry per edit rather than one per key.
     property <string> notes-task;
     property <bool> notes-dirty: false;
     property <string> shown-task: App.task.id;
+    // Notes show formatted; a click shows the Markdown to edit until the field loses focus.
+    property <bool> editing-notes: false;
+    property <bool> show-editor: editing-notes || App.task.notes == "";
     changed shown-task => {
         save-notes();
+        root.editing-notes = false;
         notes.text = App.task.notes;
         root.notes-task = App.task.id;
         root.notes-dirty = false;
@@ -135,6 +266,10 @@ export component TaskPanel inherits Rectangle {
     init => {
         notes.text = App.task.notes;
         root.notes-task = App.task.id;
+    }
+    function start-editing() {
+        root.editing-notes = true;
+        notes.focus();
     }
     public function save-notes() {
         if root.notes-dirty && root.notes-task != "" {
@@ -509,22 +644,58 @@ export component TaskPanel inherits Rectangle {
 
                     Rectangle { height: 14px; }
 
-                    Text {
-                        text: "Notes";
-                        color: Theme.text;
-                        font-size: 12.5px;
-                        font-weight: 700;
+                    HorizontalLayout {
+                        Text {
+                            text: "Notes";
+                            color: Theme.text;
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if !root.show-editor: IconButton {
+                            icon: Icons.pencil;
+                            size: 22px;
+                            icon-size: 13px;
+                            tooltip: "Edit the notes (Markdown)";
+                            clicked => { root.start-editing(); }
+                        }
+                    }
+
+                    if !root.show-editor: Rectangle {
+                        border-radius: 6px;
+                        background: preview-touch.has-hover ? Theme.hover.with-alpha(0.5) : transparent;
+                        accessible-role: button;
+                        accessible-label: "Edit notes";
+                        accessible-action-default => { root.start-editing(); }
+                        preview-touch := TouchArea {
+                            mouse-cursor: MouseCursor.text;
+                            clicked => { root.start-editing(); }
+                        }
+                        VerticalLayout {
+                            padding: 4px;
+                            padding-left: 2px;
+                            spacing: 5px;
+                            for b in App.task.note-blocks: NoteBlockView {
+                                block: b;
+                                task-id: App.task.id;
+                                edit => { root.start-editing(); }
+                            }
+                        }
                     }
 
                     notes := TextEdit {
-                        min-height: 140px;
+                        visible: root.show-editor;
+                        min-height: root.show-editor ? 240px : 0px;
+                        max-height: root.show-editor ? 100000px : 0px;
                         font-size: 13px;
                         wrap: word-wrap;
-                        placeholder-text: "Add notes…";
+                        placeholder-text: "Add notes… (Markdown: # heading, **bold**, - [ ] checklist)";
                         edited => { root.notes-dirty = true; }
                         changed has-focus => {
                             if !self.has-focus {
                                 root.save-notes();
+                                root.editing-notes = false;
                             }
                         }
                     }
